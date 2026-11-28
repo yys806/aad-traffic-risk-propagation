@@ -91,6 +91,7 @@ def evaluate_candidate_lane(
     params: MobilParams = MobilParams(),
     v0_arr: Optional[np.ndarray] = None,
     use_effective: bool = True,
+    period: Optional[float] = None,
 ) -> MobilDecision:
     """对单辆车 veh_id 从 from_lane 换入相邻车道 to_lane 进行 MOBIL 评估。"""
     def _v0(idx: int) -> float:
@@ -103,7 +104,7 @@ def evaluate_candidate_lane(
 
     # 1) 物理重叠与最小净距安全检查
     if new_leader is not None:
-        gap_nl = float(x[new_leader] - x[veh_id] - P.L)
+        gap_nl = _gap(x[new_leader] - x[veh_id], period)
         if gap_nl < params.min_gap_safe:
             return MobilDecision(
                 veh_id=veh_id, from_lane=from_lane, to_lane=to_lane,
@@ -112,7 +113,7 @@ def evaluate_candidate_lane(
                 old_follower=old_follower, new_follower=new_follower,
             )
     if new_follower is not None:
-        gap_nf = float(x[veh_id] - x[new_follower] - P.L)
+        gap_nf = _gap(x[veh_id] - x[new_follower], period)
         if gap_nf < params.min_gap_safe:
             return MobilDecision(
                 veh_id=veh_id, from_lane=from_lane, to_lane=to_lane,
@@ -206,6 +207,13 @@ def evaluate_candidate_lane(
     )
 
 
+def _gap(dx, period):
+    """净间距（中心距减车长）。环形时中心距取模长；period=None 时与旧版逐位相同。"""
+    if period is None:
+        return float(dx - P.L)
+    return float((dx % period) - P.L)
+
+
 def decide_vehicle_lane_change(
     veh_id: int,
     t: float,
@@ -220,6 +228,7 @@ def decide_vehicle_lane_change(
     v0_arr: Optional[np.ndarray] = None,
     last_from_lane: Optional[np.ndarray] = None,
     last_lc_start: Optional[np.ndarray] = None,
+    period: Optional[float] = None,
 ) -> Optional[MobilDecision]:
     """为单辆车评估所有相邻车道，返回最优获批决策（无获批时返回 None）。"""
     if bool(lc_active[veh_id]):
@@ -256,6 +265,7 @@ def decide_vehicle_lane_change(
             params=params,
             v0_arr=v0_arr,
             use_effective=True,
+            period=period,
         )
         if dec.approved:
             if best is None or dec.incentive > best.incentive + 1e-12:
@@ -279,6 +289,7 @@ def decide_step_lane_changes(
     last_from_lane: Optional[np.ndarray] = None,
     last_lc_start: Optional[np.ndarray] = None,
     dry_run: bool = False,
+    period: Optional[float] = None,
 ) -> List[MobilDecision]:
     """整步 MOBIL 决策调度。
 
@@ -296,7 +307,7 @@ def decide_step_lane_changes(
         if bool(lc_active[i]):
             planned_extra[int(lc_to[i])].append(i)
 
-    planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra)
+    planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra, period=period)
 
     # 按纵向位置降序评估（下游优先）
     eval_order = sorted(range(N), key=lambda idx: (-float(x[idx]), idx))
@@ -319,10 +330,11 @@ def decide_step_lane_changes(
             v0_arr=v0_arr,
             last_from_lane=last_from_lane,
             last_lc_start=last_lc_start,
+            period=period,
         )
         if dec is not None and dec.approved:
             decisions.append(dec)
             if not dry_run:
                 planned_extra[dec.to_lane].append(veh_id)
-                planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra)
+                planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra, period=period)
     return decisions

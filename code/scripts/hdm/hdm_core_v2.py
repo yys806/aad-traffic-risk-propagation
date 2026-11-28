@@ -74,14 +74,27 @@ def equilibrium_speed(hw):
 
 
 # ---------------- 共享件 1：头车速度剖面 ----------------
-def head_profile(t, v_eq, v_target, warm, ramp):
-    """头车在时刻 t 的目标速度。t 为**步初**时刻。"""
+def head_profile(t, v_eq, v_target, warm, ramp, hold=None, recover_rate=1.5):
+    """头车在时刻 t 的目标速度。t 为**步初**时刻。
+
+    hold=None 时与旧版逐位相同（降到 v_target 后永久维持）。
+    hold=秒数时改为有限脉冲：降到 v_target 后维持 hold 秒，再按 recover_rate
+    (m/s^2) 线性恢复到 v_eq。持续车流下必须用有限脉冲，否则源车成为永久瓶颈。
+    """
     if v_target is None:
         return v_eq
     if t < warm:
         return v_eq
-    tt = min(t - warm, ramp)
-    return v_eq + (v_target - v_eq) * (tt / ramp)
+    tw = t - warm
+    if tw < ramp:
+        return v_eq + (v_target - v_eq) * (tw / ramp)
+    if hold is None:
+        return v_target
+    if tw < ramp + hold:
+        return v_target
+    t_rec = tw - ramp - hold
+    v = v_target + recover_rate * t_rec
+    return v if v < v_eq else v_eq
 
 
 # ---------------- 共享件 2：各车加速度 ----------------

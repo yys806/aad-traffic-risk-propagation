@@ -73,10 +73,13 @@ class LaneIndex:
     effective[L] : primary[L] 加上正在向 L 换道且侵入 >= 0.5 m 的车辆（按 x 降序）
     """
 
-    def __init__(self, x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None):
+    def __init__(self, x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None):
         self.x = np.asarray(x, dtype=float)
         self.lane = np.asarray(lane, dtype=int)
         self.n_lanes = int(n_lanes)
+        # period=None 时行为与旧版逐位相同；给定时按「模位置 x % period」排序，
+        # 车辆位置本身仍保持单调递增（不取模），以免历史插值跨圈断裂。
+        self.period = None if period is None else float(period)
         self.primary = [[] for _ in range(self.n_lanes)]
         self.effective = [[] for _ in range(self.n_lanes)]
         self.pos_primary = [{} for _ in range(self.n_lanes)]
@@ -89,6 +92,9 @@ class LaneIndex:
             l_id = int(self.lane[i])
             self.primary[l_id].append(i)
 
+        # 排序始终用**单调坐标** x（位置从不取模）。只要车队纵向跨度 < period，
+        # 单调序就等于环上顺序；跨接缝的那一对由 get_leaders/get_follower 回绕处理。
+        # 若改用模位置排序，会在头车越过 L、尾车尚未越过的瞬间与尾车撞在同一模位置。
         for l_id in range(self.n_lanes):
             self.primary[l_id].sort(key=lambda idx: (-self.x[idx], idx))
             self.pos_primary[l_id] = {idx: pos for pos, idx in enumerate(self.primary[l_id])}
@@ -125,24 +131,39 @@ class LaneIndex:
             return []
         if veh_id in pos_map:
             pos = pos_map[veh_id]
+            n = len(order)
             out = []
             p = pos - 1
-            while p >= 0 and len(out) < n_a:
+            steps = 0
+            while len(out) < n_a and steps < n:
+                if p < 0:
+                    if self.period is None:
+                        break
+                    p = n - 1
                 cand = order[p]
                 if cand != veh_id:
                     out.append(cand)
                 p -= 1
+                steps += 1
             return out
         # 跨车道查询：找严格在 veh_id 前方（x > x[veh_id]）的最近 n_a 辆车
         xi = self.x[veh_id]
         idx = bisect_left(neg_xs, -xi)
         out = []
+        n = len(order)
         p = idx - 1
-        while p >= 0 and len(out) < n_a:
+        steps = 0
+        while len(out) < n_a and steps < n:
+            if p < 0:
+                if self.period is None:
+                    break
+                p = n - 1
             cand = order[p]
-            if cand != veh_id and self.x[cand] > xi:
+            # 环形时跨接缝的那辆车 x 比本车小，不能用 x 大小排除它
+            if cand != veh_id and (self.period is not None or self.x[cand] > xi):
                 out.append(cand)
             p -= 1
+            steps += 1
         return out
 
     def get_leader(self, veh_id, lane_id=None, use_effective=True):
@@ -158,11 +179,18 @@ class LaneIndex:
             return None
         if veh_id in pos_map:
             pos = pos_map[veh_id]
+            n = len(order)
             p = pos + 1
-            while p < len(order):
+            steps = 0
+            while steps < n:
+                if p >= n:
+                    if self.period is None:
+                        return None
+                    p = 0
                 if order[p] != veh_id:
                     return order[p]
                 p += 1
+                steps += 1
             return None
         xi = self.x[veh_id]
         idx = bisect_left(neg_xs, -xi)
@@ -173,9 +201,9 @@ class LaneIndex:
         return None
 
 
-def build_lane_index(x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None):
+def build_lane_index(x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None):
     """每帧重建车道索引的便捷入口。"""
-    return LaneIndex(x, lane, n_lanes=n_lanes, effective_extra=effective_extra)
+    return LaneIndex(x, lane, n_lanes=n_lanes, effective_extra=effective_extra, period=period)
 
 
 def _collect_intrusion_extras(y, lc_active, lc_from, lc_to, n_lanes, lane_width, veh_width):
@@ -198,7 +226,7 @@ def _collect_intrusion_extras(y, lc_active, lc_from, lc_to, n_lanes, lane_width,
 # ---------------- 多车道跟驰加速度（复用 hdm_core_v2 数学公式） ----------------
 def _hdm_accel_for_leaders(
     i, leaders, k_d, k_d2, w_frac_i, xi, vi, ai,
-    hist_x, hist_v, n_a, Tp_i, noise, ws_i, wv_i, bmax_i, v0_i=None
+    hist_x, hist_v, n_a, Tp_i, noise, ws_i, wv_i, bmax_i, v0_i=None, period=None
 ):
     """对给定前车列表 leaders 计算单车 HDM 加速度（v0_i=None 时与 hdm_core_v2 逐位一致）。"""
     v0 = P.v0 if v0_i is None else float(v0_i)
@@ -206,7 +234,11 @@ def _hdm_accel_for_leaders(
     for al, j in enumerate(leaders, start=1):
         xj = (1 - w_frac_i) * hist_x[k_d, j] + w_frac_i * hist_x[k_d2, j]
         vj = (1 - w_frac_i) * hist_v[k_d, j] + w_frac_i * hist_v[k_d2, j]
-        s_cum = xj - xi - P.L * al
+        dx = xj - xi
+        if period is not None:
+            # 环形：真实间距取模长，避免前车已绕回起点时算出负距离
+            dx = dx % period
+        s_cum = dx - P.L * al
         s_list.append(max(s_cum, 0.2))
         dv_list.append(vi - vj)
     if not s_list:
@@ -240,7 +272,8 @@ def _hdm_accel_for_leaders(
 
 def car_accels_multilane(
     k, hist_x, hist_v, hist_a, N, n_a, Tp, dt, noise, ws, wv, rng, e, sq, bmax_arr,
-    lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), v0_arr=None
+    lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), v0_arr=None,
+    period=None
 ):
     """第 k 步多车道各车加速度（未限幅）。
 
@@ -278,7 +311,8 @@ def car_accels_multilane(
                 wv[i] = e * wv[i] + sq * rng.standard_normal()
             new_acc[i] = _hdm_accel_for_leaders(
                 i, leaders, k_d, k_d2, w_i, xi, vi, ai,
-                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i
+                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i,
+                period=period
             )
         else:
             leaders_orig = lane_index.get_leaders(i, lane_id=int(lc_from[i]), n_a=n_a, use_effective=True)
@@ -288,18 +322,27 @@ def car_accels_multilane(
                 wv[i] = e * wv[i] + sq * rng.standard_normal()
             acc_orig = _hdm_accel_for_leaders(
                 i, leaders_orig, k_d, k_d2, w_i, xi, vi, ai,
-                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i
+                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i,
+                period=period
             )
             acc_tgt = _hdm_accel_for_leaders(
                 i, leaders_tgt, k_d, k_d2, w_i, xi, vi, ai,
-                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i
+                hist_x, hist_v, n_a, Tp[i], noise, ws[i], wv[i], bmax_arr[i], v0_i=v0_i,
+                period=period
             )
             new_acc[i] = min(acc_orig, acc_tgt)
     return new_acc
 
 
 # ---------------- 单帧风险计算（M4） ----------------
-def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,)):
+def _periodic_gap(dx, period):
+    """净间距 g = 中心距 - 车长。环形时中心距取模长；period=None 时与旧版逐位相同。"""
+    if period is None:
+        return dx - P.L
+    return (dx % period) - P.L
+
+
+def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
     """计算单帧各车 DRAC、TTC、最小净距及主导前车 ID。
 
     严格遵循 M4：
@@ -323,7 +366,7 @@ def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None,
             ldr = lane_index.get_leader(i, use_effective=True)
             if ldr is not None:
                 leader_ids[i] = ldr
-                g = x[ldr] - x[i] - P.L
+                g = _periodic_gap(x[ldr] - x[i], period)
                 gap_arr[i] = g
                 dvv = v[i] - v[ldr]
                 if g > 0.0 and dvv > 0.0:
@@ -339,7 +382,7 @@ def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None,
             for ldr in (ldr_o, ldr_t):
                 if ldr is None:
                     continue
-                g = x[ldr] - x[i] - P.L
+                g = _periodic_gap(x[ldr] - x[i], period)
                 if g < best_gap:
                     best_gap = g
                 dvv = v[i] - v[ldr]
@@ -372,7 +415,7 @@ class MetricsMultiLane:
         self.first_arrival = np.full(N, np.nan)
         self.contact_frames = 0
 
-    def update(self, k, x, v, steps_warm, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,)):
+    def update(self, k, x, v, steps_warm, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
         if k < steps_warm:
             return
         fixed_set = set(fixed_vehicles) if fixed_vehicles else set()
@@ -383,7 +426,7 @@ class MetricsMultiLane:
             if not in_lc:
                 ldr = lane_index.get_leader(i, use_effective=True)
                 if ldr is not None:
-                    gap = x[ldr] - x[i] - P.L
+                    gap = _periodic_gap(x[ldr] - x[i], period)
                     self.min_gap[i] = min(self.min_gap[i], gap)
                     if gap <= 0.0:
                         self.contact_frames += 1
@@ -399,7 +442,7 @@ class MetricsMultiLane:
                 for ldr in (ldr_o, ldr_t):
                     if ldr is None:
                         continue
-                    gap = x[ldr] - x[i] - P.L
+                    gap = _periodic_gap(x[ldr] - x[i], period)
                     self.min_gap[i] = min(self.min_gap[i], gap)
                     if gap <= 0.0:
                         contact = True
@@ -465,6 +508,12 @@ def run(
     fixed_vehicles=(0,),
     v0_init=None,
     acc_hook=None,
+    # ---- 周期环绕（持续车流）----
+    periodic=False,
+    L_period=None,
+    # ---- 源车有限脉冲（持续车流下必须给 hold，否则永久阻塞）----
+    head_hold=None,
+    head_recover_rate=1.5,
 ):
     """三车道 + MOBIL 换道 HDM 仿真内核。
 
@@ -474,6 +523,9 @@ def run(
     """
     rng = np.random.default_rng(seed)
     dt = float(P.dt if dt is None else dt)
+    # 周期环绕：车辆位置保持单调递增（不取模，避免历史插值跨圈断裂），
+    # 只有「排序」与「间距」按模长计算。periodic=False 时全流程与旧版逐位相同。
+    period = float(L_period) if (periodic and L_period is not None) else None
     hw = float(hw)
     s_eq = hw - P.L
     v_eq = equilibrium_speed(hw)
@@ -579,7 +631,8 @@ def run(
         t = k * dt
         t_end = (k + 1) * dt
         if 0 in fixed_set:
-            v[0] = head_profile(t, v_eq, v_target, warm, ramp)
+            v[0] = head_profile(t, v_eq, v_target, warm, ramp,
+                                hold=head_hold, recover_rate=head_recover_rate)
             acc[0] = 0.0
 
         # 1) 每帧步初重建车道索引（含已侵入 >=0.5 m 的换道车）
@@ -588,7 +641,7 @@ def run(
             if enable_lane_change
             else None
         )
-        lane_index = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_start)
+        lane_index = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_start, period=period)
 
         # 2) MOBIL 换道决策
         if enable_lane_change and n_lanes > 1:
@@ -608,6 +661,7 @@ def run(
                 last_from_lane=last_from_lane,
                 last_lc_start=last_lc_start,
                 dry_run=mobil_dry_run,
+                period=period,
             )
             if mobil_dry_run:
                 for dec in decs:
@@ -660,6 +714,7 @@ def run(
             lc_to=lc_to if enable_lane_change else None,
             fixed_vehicles=fixed_vehicles,
             v0_arr=v0_arr,
+            period=period,
         )
 
         raw_min = float(np.min(new_acc[1:])) if N > 1 else 0.0
@@ -728,7 +783,7 @@ def run(
             if enable_lane_change
             else None
         )
-        lane_index_end = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_end)
+        lane_index_end = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_end, period=period)
 
         if enable_lane_change:
             # 检测首次达到横向侵入 >= 0.5 m 的换道车，建立 PET 监测器
@@ -791,6 +846,7 @@ def run(
                     lc_from=lc_from if enable_lane_change else None,
                     lc_to=lc_to if enable_lane_change else None,
                     fixed_vehicles=fixed_vehicles,
+                    period=period,
                 )
                 drac_buf[k + 1] = dr_frame
                 ttc_buf[k + 1] = ttc_frame
@@ -802,6 +858,7 @@ def run(
                     lc_from=lc_from if enable_lane_change else None,
                     lc_to=lc_to if enable_lane_change else None,
                     fixed_vehicles=fixed_vehicles,
+                    period=period,
                 )
                 hist_leader[k + 1] = ldr_frame
 
@@ -844,6 +901,7 @@ def run(
             lc_from=lc_from if enable_lane_change else None,
             lc_to=lc_to if enable_lane_change else None,
             fixed_vehicles=fixed_vehicles,
+            period=period,
         )
 
     out = dict(
