@@ -256,7 +256,7 @@ def detect_responses(arms, delta_a=0.05, K=3):
             adopt_at[rec.vehicle_id] = float(rec.t_adopt)
 
     out = {}
-    for label, ref in (("locked_vs_(0,1)", e01), ("alt_vs_(1,0)", e10)):
+    for label, ref in (("primary_vs_(1,0)", e10), ("placebo_check_vs_(0,1)", e01)):
         d = e11[:frames] - ref[:frames]
         found = {}
         for vid, t_adopt in adopt_at.items():
@@ -352,12 +352,12 @@ def main():
     print("\n=== 判据 5：响应判定可跑通 ===")
     resp = detect_responses(out)
     for rec in out["(1,1)"]["ctl"].records:
-        out["(1,1)"]["ctl"].set_response(rec, resp["locked_vs_(0,1)"].get(rec.vehicle_id))
+        out["(1,1)"]["ctl"].set_response(rec, resp["primary_vs_(1,0)"].get(rec.vehicle_id))
     out["(1,1)"]["ctl"].finish_responses()
-    n_hit = sum(1 for v in resp["locked_vs_(0,1)"].values() if v is not None)
-    n_tot = len(resp["locked_vs_(0,1)"])
-    n_alt = sum(1 for v in resp["alt_vs_(1,0)"].values() if v is not None)
-    print(f"  锁版 (1,1)-(0,1): {n_hit}/{n_tot} 检出；备查 (1,1)-(1,0): {n_alt}/{n_tot}")
+    n_hit = sum(1 for v in resp["primary_vs_(1,0)"].values() if v is not None)
+    n_tot = len(resp["primary_vs_(1,0)"])
+    n_alt = sum(1 for v in resp["placebo_check_vs_(0,1)"].values() if v is not None)
+    print(f"  主判据 (1,1)-(1,0): {n_hit}/{n_tot} 检出；安慰剂检验 (1,1)-(0,1): {n_alt}/{n_tot}")
     checks.append(("响应判定可跑通", n_tot > 0))
 
     print("\n=== 判据 6：无锁死（消息不主导时 u_cmd 必须等于 a_hdm）===")
