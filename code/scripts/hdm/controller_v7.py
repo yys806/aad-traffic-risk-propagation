@@ -134,33 +134,62 @@ class SafetyLayer:
                                self.config.jerk_max * self.config.dt))
         return float(np.clip(current + change, self.config.a_min, self.config.a_max))
 
+
+    def _predict_min_gap_batch(
+        self,
+        state: VehicleState,
+        candidates,
+        lead: VehicleState,
+    ):
+        """Vectorised over candidates; bit-for-bit equal to the scalar loop.
+
+        The lead trajectory does not depend on the candidate, so it is advanced
+        once as scalars instead of re-simulated for every candidate.  Every
+        arithmetic operation keeps the original order, so results are identical
+        to ``_predict_min_gap_reference``.
+        """
+
+        dt = self.config.dt
+        steps = max(1, int(math.ceil(self.config.prediction_horizon / dt)))
+        delay_steps = max(0, int(math.ceil(self.config.tau_act / dt)))
+        a_min, a_max = self.config.a_min, self.config.a_max
+        tau_lag = self.config.T_act
+        length = self.config.vehicle_length
+
+        cand = np.asarray(candidates, dtype=float)
+        n_c = int(cand.size)
+
+        f_a = np.full(n_c, float(state.a_exec))
+        f_v = np.full(n_c, float(state.v_v))
+        f_x = np.full(n_c, float(state.x_v))
+        l_a = float(lead.a_exec)
+        l_v = float(lead.v_v)
+        l_x = float(lead.x_v)
+
+        gaps = np.full(n_c, l_x - float(state.x_v) - length)
+        for index in range(steps):
+            requested = f_a if index < delay_steps else cand
+            lagged = f_a + (requested - f_a) * dt / tau_lag
+            f_a = np.clip(lagged, a_min, a_max)
+            l_a = float(np.clip(min(l_a, a_min), a_min, a_max))
+            next_f_v = np.maximum(0.0, f_v + f_a * dt)
+            next_l_v = max(0.0, l_v + l_a * dt)
+            f_x = f_x + 0.5 * (f_v + next_f_v) * dt
+            l_x = l_x + 0.5 * (l_v + next_l_v) * dt
+            f_v = next_f_v
+            l_v = next_l_v
+            gaps = np.minimum(gaps, l_x - f_x - length)
+        return gaps
+
     def _predict_min_gap(
         self,
         state: VehicleState,
         candidate: float,
         lead: VehicleState,
     ) -> float:
-        """Propagate the actuator state, including delay and first-order lag."""
+        """Scalar wrapper kept for callers and equivalence tests."""
 
-        dt = self.config.dt
-        steps = max(1, int(math.ceil(self.config.prediction_horizon / dt)))
-        delay_steps = max(0, int(math.ceil(self.config.tau_act / dt)))
-        follower_x, follower_v, follower_a = state.x_v, state.v_v, state.a_exec
-        lead_x, lead_v, lead_a = lead.x_v, lead.v_v, lead.a_exec
-        min_gap = lead_x - follower_x - self.config.vehicle_length
-        for index in range(steps):
-            requested = follower_a if index < delay_steps else candidate
-            lagged = follower_a + (requested - follower_a) * dt / self.config.T_act
-            follower_a = float(np.clip(lagged, self.config.a_min, self.config.a_max))
-            lead_a = float(np.clip(min(lead_a, self.config.a_min),
-                                   self.config.a_min, self.config.a_max))
-            next_follower_v = max(0.0, follower_v + follower_a * dt)
-            next_lead_v = max(0.0, lead_v + lead_a * dt)
-            follower_x += 0.5 * (follower_v + next_follower_v) * dt
-            lead_x += 0.5 * (lead_v + next_lead_v) * dt
-            follower_v, lead_v = next_follower_v, next_lead_v
-            min_gap = min(min_gap, lead_x - follower_x - self.config.vehicle_length)
-        return float(min_gap)
+        return float(self._predict_min_gap_batch(state, [float(candidate)], lead)[0])
 
     def project(
         self,
@@ -175,9 +204,10 @@ class SafetyLayer:
             return SafetyResult(u_safe, "OK", True, None)
 
         candidates = np.linspace(self.config.a_min, self.config.a_max, 61)
-        gaps = np.asarray(
-            [self._predict_min_gap(state, float(candidate), lead) for candidate in candidates]
-        )
+        # 一次算完 61 个候选 + 物理指令，避免 62 次独立的前车轨迹重演
+        batch = np.concatenate([candidates, [physical]])
+        all_gaps = self._predict_min_gap_batch(state, batch, lead)
+        gaps = all_gaps[:-1]
         best_gap = float(np.max(gaps))
         if best_gap < 0.0:
             return SafetyResult(None, "INFEASIBLE", False, best_gap)
@@ -185,7 +215,7 @@ class SafetyLayer:
         # Collision avoidance is selected inside the physical interval.  Only
         # when the ordinary command would make the predicted gap negative do we
         # override it.  Otherwise jerk limits and intent are applied normally.
-        ordinary_gap = self._predict_min_gap(state, physical, lead)
+        ordinary_gap = float(all_gaps[-1])
         if ordinary_gap < 0.0:
             safe_index = int(np.argmax(gaps))
             u_safe = float(candidates[safe_index])
