@@ -677,6 +677,9 @@ def run(
             new_acc = acc_hook(
                 k=k, t=t_end, x=x, v=v, a_hdm=new_acc,
                 lane=lane, lane_index=lane_index,
+                lc_active=lc_active if enable_lane_change else None,
+                lc_from=lc_from if enable_lane_change else None,
+                lc_to=lc_to if enable_lane_change else None,
             )
         v_new = np.maximum(v + new_acc * dt, 0.0)
         acc = new_acc
