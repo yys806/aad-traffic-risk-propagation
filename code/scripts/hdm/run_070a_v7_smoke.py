@@ -76,11 +76,10 @@ class ControllerHook:
         self.n_veh = n_veh
         self.states: dict[int, C.VehicleState] = {}
         self.a_exec_hist = []
+        self.u_cmd_hist = []
         self.a_msg_hist = []
         self.a_hdm_hist = []
-        self.u_safe_hist = []
         self.infeasible_steps = 0
-        self._prev_v = None
 
     def _state(self, vid: int) -> C.VehicleState:
         st = self.states.get(vid)
@@ -93,14 +92,16 @@ class ControllerHook:
 
     def __call__(self, *, k, t, x, v, a_hdm, lane, lane_index):
         a_exec = np.zeros(self.n_veh)
+        u_cmd_row = np.zeros(self.n_veh)
+        a_msg_row = np.zeros(self.n_veh)
+        a_hdm_row = np.zeros(self.n_veh)
 
         for vid in range(self.n_veh):
             st = self._state(vid)
-            # 原地更新，绝不新建对象
+            # 只原地更新观测量；a_exec 由 Executor 自己持有，绝不从速度反推
+            # （反推是循环依赖：v 本来就是用 a_exec 积出来的，且首帧 prev_v 不存在）
             st.x_v = float(x[vid])
             st.v_v = float(v[vid])
-            if self._prev_v is not None:
-                st.a_exec = float((v[vid] - self._prev_v[vid]) / DT)
             st.a_hdm = float(a_hdm[vid])
 
             lead = None
@@ -109,20 +110,25 @@ class ControllerHook:
                 lead = self._state(lead_id)
                 lead.x_v = float(x[lead_id])
                 lead.v_v = float(v[lead_id])
-                if self._prev_v is not None:
-                    lead.a_exec = float((v[lead_id] - self._prev_v[lead_id]) / DT)
+                # 不动 lead.a_exec：那是前车自己的执行器状态
 
             control = self.ctl.request_control(vid, t)
+            u_cmd_row[vid] = control.u_cmd
+            a_msg_row[vid] = control.a_msg
+            a_hdm_row[vid] = st.a_hdm
             safety = self.ctl.apply_safety(vid, control, lead=lead)
             if safety.u_safe is None:
-                # 不可避撞：不虚构控制量，退回最大制动力并计数
+                # 不可避撞：控制器拒绝虚构控制量。调用方必须给出兜底动作，
+                # 这里取最大制动力（best effort），并单独计数以便报告。
                 self.infeasible_steps += 1
                 a_exec[vid] = self.ctl.config.a_min
             else:
                 a_exec[vid] = self.ctl.execute(vid, safety)
 
-        self._prev_v = np.asarray(v, dtype=float).copy()
         self.a_exec_hist.append(a_exec.copy())
+        self.u_cmd_hist.append(u_cmd_row)
+        self.a_msg_hist.append(a_msg_row)
+        self.a_hdm_hist.append(a_hdm_row)
         return a_exec
 
     def deliver(self, vehicles, message: C.Message, t: float):
@@ -177,7 +183,7 @@ def run_arm(name: str, event: bool, msg_kind: str | None, verbose=True):
         acc_hook=_Wrapper(),
     )
     elapsed = time.time() - t0
-    ctl.finish_responses()
+    # 响应判定要等四臂都跑完才能做（配对臂差分），这里不提前标记删失
 
     if verbose:
         print(f"  [{name}] {elapsed:.1f}s  infeasible={hook.infeasible_steps}  "
@@ -188,6 +194,67 @@ def run_arm(name: str, event: bool, msg_kind: str | None, verbose=True):
         res=res, ctl=ctl, hook=hook, elapsed=elapsed,
         t_src=t_src,
     )
+
+
+def detect_responses(arms: dict, t_src: float, delta_a: float = 0.05, K: int = 3):
+    """响应判定（设计稿 v9 第 170 行）。
+
+    主判据（锁版）：d_v = a_exec[(1,1)] − a_exec[(0,1)]
+    备查判据：d_v = a_exec[(1,1)] − a_exec[(1,0)]（与事件同臂，只差消息）
+    两条都算，主判据为准，备查写进日志供核对。
+
+    三条同时满足：d_v < −δ_a 且持续 K 帧；t ≥ t_adopt + τ_act；消息主导。
+    """
+    n_veh = arms["(1,1)"]["hook"].n_veh
+    tau = arms["(1,1)"]["ctl"].config.tau_act
+    dt = DT
+    lag = max(0, int(round(tau / dt)))
+
+    e11 = np.asarray(arms["(1,1)"]["hook"].a_exec_hist)      # (frames, N)
+    e01 = np.asarray(arms["(0,1)"]["hook"].a_exec_hist)
+    e10 = np.asarray(arms["(1,0)"]["hook"].a_exec_hist)
+    a_msg = np.asarray(arms["(1,1)"]["hook"].a_msg_hist)
+    a_hdm = np.asarray(arms["(1,1)"]["hook"].a_hdm_hist)
+
+    frames = min(len(e11), len(e01), len(e10))
+    times = np.arange(frames) * dt
+
+    out = {}
+    for label, ref in (("locked_vs_(0,1)", e01), ("alt_vs_(1,0)", e10)):
+        d = e11[:frames] - ref[:frames]
+        found = {}
+        for vid in range(n_veh):
+            rec = None
+            for r in arms["(1,1)"]["ctl"].records:
+                if r.vehicle_id == vid:
+                    rec = r
+                    break
+            if rec is None or rec.t_adopt is None:
+                continue
+            t_adopt = float(rec.t_adopt)
+            run = 0
+            hit = None
+            for k in range(frames):
+                if times[k] < t_adopt + tau or d[k, vid] >= -delta_a:
+                    run = 0
+                    continue
+                kk = max(0, k - lag)
+                if not (a_msg[kk, vid] < a_hdm[kk, vid]):
+                    run = 0
+                    continue
+                run += 1
+                if run >= K:
+                    hit = float(times[k - K + 1])
+                    break
+            found[vid] = hit
+        out[label] = found
+
+    n_hit = sum(1 for v in out["locked_vs_(0,1)"].values() if v is not None)
+    n_tot = len(out["locked_vs_(0,1)"])
+    n_hit_alt = sum(1 for v in out["alt_vs_(1,0)"].values() if v is not None)
+    print(f"  响应（锁版 (1,1)-(0,1)）: {n_hit}/{n_tot} 检出")
+    print(f"  响应（备查 (1,1)-(1,0)）: {n_hit_alt}/{n_tot} 检出")
+    return out
 
 
 def main():
@@ -229,7 +296,12 @@ def main():
     keys = [(r.event_id, r.vehicle_id) for r in out["(1,1)"]["ctl"].records]
     print(f"  记录数 {len(keys)}，唯一键 {len(set(keys))}，重复 {len(keys) - len(set(keys))}")
 
-    print("\n=== 判据 5：无锁死（车速不低于目标速度时不得被压制）===")
+    print("\n=== 判据 5：响应判定可跑通（配对臂差分）===")
+    resp = detect_responses(out, out["(1,1)"]["t_src"])
+    for rec in out["(1,1)"]["ctl"].records:
+        hit = resp["locked_vs_(0,1)"].get(rec.vehicle_id)
+        out["(1,1)"]["ctl"].set_response(rec, hit)
+    out["(1,1)"]["ctl"].finish_responses()
     h100 = out["(1,0)"]["hook"]
     print(f"  infeasible 步数 (1,0)={h100.infeasible_steps}  "
           f"(1,1)={out['(1,1)']['hook'].infeasible_steps}")
