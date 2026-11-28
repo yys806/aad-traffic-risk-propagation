@@ -622,6 +622,8 @@ def run(
     )
     x_prev = x.copy()
     v_prev = v.copy()
+    # 源车恢复完成后交还跟驰模型：跟驰计算不再把它当固定车，但风险统计仍排除它
+    head_released = False
 
     e = np.exp(-dt / P.taur)
     sq = np.sqrt(2.0 * dt / P.taur)
@@ -630,10 +632,22 @@ def run(
     for k in range(total):
         t = k * dt
         t_end = (k + 1) * dt
-        if 0 in fixed_set:
-            v[0] = head_profile(t, v_eq, v_target, warm, ramp,
-                                hold=head_hold, recover_rate=head_recover_rate)
-            acc[0] = 0.0
+        if 0 in fixed_set and v_target is not None:
+            # 🔴 只有**有事件**时源车才被外部速度剖面驱动。无事件臂（v_target=None）里
+            # 若仍写死 v[0]=v_eq，源车会以平衡车速追穿已因噪声降速的前车（实测 −4.97 重叠）。
+            # 外部速度剖面只在事件窗口内生效；恢复完成必须**交还跟驰模型**，
+            # 否则源车以 v_eq 前进会追穿前方已经堵慢的车（实测净距 −4.97 = 两车重叠）。
+            _release = None
+            if head_hold is not None and v_target is not None:
+                _t_recover = abs(v_eq - v_target) / max(head_recover_rate, 1e-9)
+                _release = warm + ramp + head_hold + _t_recover
+            if _release is None or t <= _release:
+                v[0] = head_profile(t, v_eq, v_target, warm, ramp,
+                                    hold=head_hold, recover_rate=head_recover_rate)
+                acc[0] = 0.0
+            elif not head_released:
+                head_released = True
+            # t > _release：不写 v[0]，源车按 HDM 正常跟驰（见下方 acc_fixed）
 
         # 1) 每帧步初重建车道索引（含已侵入 >=0.5 m 的换道车）
         extras_start = (
@@ -705,6 +719,9 @@ def run(
                     )
 
         # 3) 纵向跟驰加速度（换道过渡期全程连续，同时受双车道前车约束）
+        # 无事件（v_target=None）时源车不参与外部驱动，必须让它正常跟驰，
+        # 否则加速度被跳过、速度冻结在初值，会追穿周围车流（实测 −4.97 重叠）。
+        acc_fixed = () if (head_released or v_target is None) else fixed_vehicles
         new_acc = car_accels_multilane(
             k, hist_x, hist_v, hist_a, N, n_a, Tp, dt,
             noise, ws, wv, rng, e, sq, bmax_arr,
@@ -712,7 +729,7 @@ def run(
             lc_active=lc_active if enable_lane_change else None,
             lc_from=lc_from if enable_lane_change else None,
             lc_to=lc_to if enable_lane_change else None,
-            fixed_vehicles=fixed_vehicles,
+            fixed_vehicles=acc_fixed,
             v0_arr=v0_arr,
             period=period,
         )
