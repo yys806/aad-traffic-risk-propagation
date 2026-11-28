@@ -128,7 +128,23 @@ class SafetyLayer:
     def __init__(self, config: ControllerConfig):
         self.config = config
 
-    def _propagate_acceleration(self, current: float, candidate: float) -> float:
+    def _propagate_acceleration(
+        self,
+        current: float,
+        candidate: float,
+        comfort: bool = False,
+    ) -> float:
+        """Apply the physical bound always, the comfort jerk limit only on demand.
+
+        ``comfort`` is True only when the command comes from an advisory message.
+        The jerk limit is a comfort policy of the message system, not a property
+        of the vehicle: applying it to baseline vehicles flattens their emergency
+        braking and makes the whole platoon string-unstable (measured: at 45 m
+        headway the no-event baseline collides with the limit on and is clean
+        with it off, at the same actuator lag).
+        """
+        if not comfort:
+            return float(np.clip(candidate, self.config.a_min, self.config.a_max))
         change = float(np.clip(candidate - current,
                                -self.config.jerk_max * self.config.dt,
                                self.config.jerk_max * self.config.dt))
@@ -197,10 +213,11 @@ class SafetyLayer:
         u_cmd: float,
         *,
         lead: Optional[VehicleState] = None,
+        comfort: bool = False,
     ) -> SafetyResult:
         physical = float(np.clip(u_cmd, self.config.a_min, self.config.a_max))
         if lead is None:
-            u_safe = self._propagate_acceleration(state.u_safe_previous, physical)
+            u_safe = self._propagate_acceleration(state.u_safe_previous, physical, comfort)
             return SafetyResult(u_safe, "OK", True, None)
 
         candidates = np.linspace(self.config.a_min, self.config.a_max, 61)
@@ -220,7 +237,7 @@ class SafetyLayer:
             safe_index = int(np.argmax(gaps))
             u_safe = float(candidates[safe_index])
         else:
-            u_safe = self._propagate_acceleration(state.u_safe_previous, physical)
+            u_safe = self._propagate_acceleration(state.u_safe_previous, physical, comfort)
         return SafetyResult(u_safe, "OK", True, best_gap)
 
 
@@ -385,7 +402,8 @@ class ControllerV7:
         lead: Optional[VehicleState] = None,
     ) -> SafetyResult:
         state = self._get_state(vehicle_id)
-        result = self.safety_layer.project(state, control.u_cmd, lead=lead)
+        result = self.safety_layer.project(state, control.u_cmd, lead=lead,
+                                      comfort=bool(control.active))
         if result.u_safe is None:
             return result
         if control.record is not None and control.active and math.isfinite(control.a_msg):
