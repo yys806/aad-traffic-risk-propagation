@@ -45,6 +45,25 @@ def _worker(args):
     elapsed = time.time() - t0
 
     res = r["res"]
+
+    # ---- 主结局：目标区风险事件段数（协议锁口径：按事件起始帧纵向位置归窗）----
+    import hdm_core_v3 as V3
+    k_src = int(round(M.WARM / M.DT))
+    zone_half = float(os.environ.get("AAD074_ZONE", "2000"))
+    x_src_val = float(r["record"]["x_src"])
+    zone_lo, zone_hi = x_src_val - zone_half, x_src_val
+    z = V3.analyze_zone(res, k_src, lo=zone_lo, hi=zone_hi)
+    zone_summary = dict(
+        lo=float(zone_lo), hi=float(zone_hi),
+        in_zone_segments=int(z["in_zone"]),
+        in_zone_excl_lc_sensitivity=int(z["in_zone_excl_lc_sensitivity"]),
+        zone_risk_exposure_seconds=float(z["zone_risk_exposure_seconds"]),
+        zone_car_seconds=float(z["zone_car_seconds"]),
+        cohort_vehicles=int(z["zone_cohort_vehicles"]),
+        lc_ratio=float(z["zone_lc_ratio"]),
+        pet_count=int(z["pet_auxiliary"]["count"]),
+    )
+
     return dict(
         name=name,
         event=r["event"],
@@ -59,6 +78,7 @@ def _worker(args):
         t_src=r["t_src"],
         x_src=r["record"]["x_src"],
         v_src=r["record"]["v_src"],
+        zone=zone_summary,
         # 判据要用的数组（只留必要的，控制内存）
         hist_x=res["hist_x"],
         hist_v=res["hist_v"],
