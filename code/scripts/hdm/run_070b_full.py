@@ -32,12 +32,13 @@ ARMS = {
 
 def _worker(args):
     """子进程入口：重设模块常量后跑一个臂，只回传可序列化的摘要 + 必要数组。"""
-    name, kw, n_veh, observe, seed = args
+    name, kw, n_veh, observe, seed, hw = args
 
     import run_070a_v7_smoke as M
     M.N_VEH = n_veh
     M.OBSERVE = observe
     M.SEED = seed
+    M.HW = hw
 
     t0 = time.time()
     r = M.run_arm(name, verbose=False, **kw)
@@ -115,13 +116,14 @@ def main():
     n_veh = int(os.environ.get("AAD074_N", "100"))
     observe = float(os.environ.get("AAD074_OBS", "360.0"))
     seed = int(os.environ.get("AAD074_SEED", "0"))
+    hw = float(os.environ.get("AAD074_HW", "45.0"))
     workers = int(os.environ.get("AAD074_WORKERS", "4"))
 
     print(f"AAD 0.7.4 全规模：N={n_veh} × 3 车道 × observe={observe}s × seed={seed}，"
           f"{workers} 进程并行")
 
     t0 = time.time()
-    args = [(name, kw, n_veh, observe, seed) for name, kw in ARMS.items()]
+    args = [(name, kw, n_veh, observe, seed, hw) for name, kw in ARMS.items()]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         results = list(pool.map(_worker, args))
     wall = time.time() - t0
@@ -210,7 +212,7 @@ def main():
 
     # 落盘（数组不进 JSON，只留摘要 + 响应表）
     summary = {
-        "config": dict(n_veh=n_veh, observe=observe, seed=seed, workers=workers),
+        "config": dict(n_veh=n_veh, observe=observe, seed=seed, hw=hw, workers=workers),
         "wall_seconds": wall,
         "arms": {name: {k: v for k, v in r.items()
                         if not isinstance(v, np.ndarray)} for name, r in out.items()},
@@ -218,7 +220,7 @@ def main():
                       for k, vv_map in resp.items()},
         "checks": {label: bool(ok) for label, ok in checks},
     }
-    path = os.path.join(HERE, f"run_070b_full_N{n_veh}_S{seed}.json")
+    path = os.path.join(HERE, f"run_070b_full_N{n_veh}_H{int(hw)}_S{seed}.json")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, ensure_ascii=False, indent=1)
     print(f"已落盘 {os.path.basename(path)}")
