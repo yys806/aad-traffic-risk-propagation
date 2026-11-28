@@ -1,0 +1,421 @@
+"""AAD 0.7 five-stage longitudinal controller.
+
+The module keeps the existing HDM acceleration calculation outside the
+controller.  It consumes ``a_hdm`` and returns a request, a safety-supervised
+command, and the common actuator state used by every vehicle.
+
+INTEGRATION CONTRACT (do not break)
+-----------------------------------
+``v_base`` / ``v_tgt`` are stored on the caller-owned ``VehicleState`` object,
+and the controller only holds a reference to it.  The caller MUST reuse the
+same ``VehicleState`` instance across frames and mutate ``x_v`` / ``v_v`` /
+``a_hdm`` / ``a_exec`` in place.  Constructing a fresh ``VehicleState`` every
+frame resets ``v_base`` to ``None``, which silently re-arms the ``factor**k``
+compounding bug the lock exists to prevent.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+import math
+from typing import Iterable, Optional
+
+import numpy as np
+
+from msg_lifecycle import (
+    LifecycleRecord,
+    Message,
+    MessageLifecycle,
+    mark_right_censored,
+)
+
+
+@dataclass(frozen=True)
+class ControllerConfig:
+    factor: float = 0.70
+    T_horizon: float = 5.0
+    TTL_net: float = 2.0
+    TTL_info: float = 30.0
+    TTL_ctrl: float = 120.0
+    L_clear: float = 50.0
+    jerk_max: float = 2.0
+    tau_act: float = 0.2
+    T_act: float = 0.3
+    delta_a: float = 0.02
+    K: int = 3
+    a_min: float = -9.0
+    a_max: float = 1.0
+    dt: float = 0.1
+    vehicle_length: float = 5.0
+    prediction_horizon: float = 3.0
+
+
+@dataclass
+class VehicleState:
+    vehicle_id: int
+    x_v: float
+    v_v: float
+    a_hdm: float = 0.0
+    a_exec: float = 0.0
+    u_safe_previous: float = 0.0
+    v_base: Optional[float] = None
+    v_tgt: Optional[float] = None
+    active_message_ids: list[int] = field(default_factory=list)
+
+
+@dataclass
+class ControlResult:
+    u_cmd: float
+    a_msg: float
+    active: bool
+    record: Optional[LifecycleRecord]
+    exit_reason: Optional[str] = None
+
+
+@dataclass
+class SafetyResult:
+    u_safe: Optional[float]
+    status: str
+    avoidable: Optional[bool]
+    min_predicted_gap: Optional[float]
+
+
+@dataclass
+class StepResult:
+    control: ControlResult
+    safety: SafetyResult
+    a_exec: Optional[float]
+    x_v: float
+    v_v: float
+
+
+@dataclass
+class _ActiveMessage:
+    message: Message
+    record: LifecycleRecord
+
+
+class Executor:
+    """A common delayed first-order actuator for every vehicle."""
+
+    def __init__(self, config: ControllerConfig):
+        self.config = config
+        self._queues: dict[int, deque[float]] = {}
+
+    def _queue(self, vehicle_id: int, initial: float) -> deque[float]:
+        if vehicle_id not in self._queues:
+            delay_steps = max(0, int(math.ceil(self.config.tau_act / self.config.dt)))
+            self._queues[vehicle_id] = deque([initial] * delay_steps)
+        return self._queues[vehicle_id]
+
+    def apply(self, state: VehicleState, u_safe: Optional[float]) -> Optional[float]:
+        if u_safe is None:
+            return None
+        queue = self._queue(state.vehicle_id, state.a_exec)
+        queue.append(float(u_safe))
+        delayed_command = queue.popleft() if queue else float(u_safe)
+        alpha = self.config.dt / self.config.T_act
+        new_acc = state.a_exec + (delayed_command - state.a_exec) * alpha
+        state.a_exec = float(np.clip(new_acc, self.config.a_min, self.config.a_max))
+        state.u_safe_previous = float(u_safe)
+        return state.a_exec
+
+
+class SafetyLayer:
+    """Physical, collision, jerk, and intent projection in that order."""
+
+    def __init__(self, config: ControllerConfig):
+        self.config = config
+
+    def _propagate_acceleration(self, current: float, candidate: float) -> float:
+        change = float(np.clip(candidate - current,
+                               -self.config.jerk_max * self.config.dt,
+                               self.config.jerk_max * self.config.dt))
+        return float(np.clip(current + change, self.config.a_min, self.config.a_max))
+
+    def _predict_min_gap(
+        self,
+        state: VehicleState,
+        candidate: float,
+        lead: VehicleState,
+    ) -> float:
+        """Propagate the actuator state, including delay and first-order lag."""
+
+        dt = self.config.dt
+        steps = max(1, int(math.ceil(self.config.prediction_horizon / dt)))
+        delay_steps = max(0, int(math.ceil(self.config.tau_act / dt)))
+        follower_x, follower_v, follower_a = state.x_v, state.v_v, state.a_exec
+        lead_x, lead_v, lead_a = lead.x_v, lead.v_v, lead.a_exec
+        min_gap = lead_x - follower_x - self.config.vehicle_length
+        for index in range(steps):
+            requested = follower_a if index < delay_steps else candidate
+            lagged = follower_a + (requested - follower_a) * dt / self.config.T_act
+            follower_a = float(np.clip(lagged, self.config.a_min, self.config.a_max))
+            lead_a = float(np.clip(min(lead_a, self.config.a_min),
+                                   self.config.a_min, self.config.a_max))
+            next_follower_v = max(0.0, follower_v + follower_a * dt)
+            next_lead_v = max(0.0, lead_v + lead_a * dt)
+            follower_x += 0.5 * (follower_v + next_follower_v) * dt
+            lead_x += 0.5 * (lead_v + next_lead_v) * dt
+            follower_v, lead_v = next_follower_v, next_lead_v
+            min_gap = min(min_gap, lead_x - follower_x - self.config.vehicle_length)
+        return float(min_gap)
+
+    def project(
+        self,
+        state: VehicleState,
+        u_cmd: float,
+        *,
+        lead: Optional[VehicleState] = None,
+    ) -> SafetyResult:
+        physical = float(np.clip(u_cmd, self.config.a_min, self.config.a_max))
+        if lead is None:
+            u_safe = self._propagate_acceleration(state.u_safe_previous, physical)
+            return SafetyResult(u_safe, "OK", True, None)
+
+        candidates = np.linspace(self.config.a_min, self.config.a_max, 61)
+        gaps = np.asarray(
+            [self._predict_min_gap(state, float(candidate), lead) for candidate in candidates]
+        )
+        best_gap = float(np.max(gaps))
+        if best_gap < 0.0:
+            return SafetyResult(None, "INFEASIBLE", False, best_gap)
+
+        # Collision avoidance is selected inside the physical interval.  Only
+        # when the ordinary command would make the predicted gap negative do we
+        # override it.  Otherwise jerk limits and intent are applied normally.
+        ordinary_gap = self._predict_min_gap(state, physical, lead)
+        if ordinary_gap < 0.0:
+            safe_index = int(np.argmax(gaps))
+            u_safe = float(candidates[safe_index])
+        else:
+            u_safe = self._propagate_acceleration(state.u_safe_previous, physical)
+        return SafetyResult(u_safe, "OK", True, best_gap)
+
+
+class ResponseDetector:
+    """Paired-arm response判定 with the message-dominance condition."""
+
+    @staticmethod
+    def first_response(
+        times: Iterable[float],
+        treated_acceleration: Iterable[float],
+        paired_acceleration: Iterable[float],
+        *,
+        t_adopt: float,
+        tau_act: float,
+        message_acceleration: Iterable[float],
+        hdm_acceleration: Iterable[float],
+        delta_a: float = 0.02,
+        K: int = 3,
+    ) -> Optional[float]:
+        times_array = np.asarray(list(times), dtype=float)
+        d_values = np.asarray(list(treated_acceleration), dtype=float) - np.asarray(
+            list(paired_acceleration), dtype=float
+        )
+        message_values = np.asarray(list(message_acceleration), dtype=float)
+        hdm_values = np.asarray(list(hdm_acceleration), dtype=float)
+        if not (len(times_array) == len(d_values) == len(message_values) == len(hdm_values)):
+            raise ValueError("response arrays must have equal length")
+        if K <= 0:
+            raise ValueError("K must be positive")
+        run = 0
+        dt = float(np.median(np.diff(times_array))) if len(times_array) > 1 else 0.0
+        lag_frames = max(0, int(round(tau_act / dt))) if dt > 0 else 0
+        for index, (time, difference) in enumerate(zip(times_array, d_values)):
+            if time < t_adopt + tau_act or difference >= -delta_a:
+                run = 0
+                continue
+            delayed_index = max(0, index - lag_frames)
+            message_dominant = message_values[delayed_index] < hdm_values[delayed_index]
+            if not message_dominant:
+                run = 0
+                continue
+            run += 1
+            if run >= K:
+                return float(times_array[index - K + 1])
+        return None
+
+
+class ControllerV7:
+    """Five-stage controller: adoption, request, safety, execution, response."""
+
+    def __init__(
+        self,
+        eligible_vehicles: Iterable[int],
+        config: Optional[ControllerConfig] = None,
+    ):
+        self.config = config or ControllerConfig()
+        self.eligible_vehicles = set(eligible_vehicles)
+        self.lifecycle = MessageLifecycle()
+        self.safety_layer = SafetyLayer(self.config)
+        self.executor = Executor(self.config)
+        self.vehicles: dict[int, VehicleState] = {}
+        self._active: dict[int, list[_ActiveMessage]] = {}
+        self._last_exit: dict[int, Optional[str]] = {}
+
+    @property
+    def records(self) -> list[LifecycleRecord]:
+        return self.lifecycle.records
+
+    def register_vehicle(self, state: VehicleState) -> None:
+        self.vehicles[state.vehicle_id] = state
+        self._active.setdefault(state.vehicle_id, [])
+        self._last_exit.setdefault(state.vehicle_id, None)
+
+    def _get_state(self, vehicle_id: int) -> VehicleState:
+        try:
+            return self.vehicles[vehicle_id]
+        except KeyError as exc:
+            raise KeyError(f"vehicle {vehicle_id} is not registered") from exc
+
+    def adopt_message(
+        self,
+        message: Message,
+        vehicle_id: int,
+        *,
+        t_adopt: Optional[float] = None,
+    ) -> LifecycleRecord:
+        state = self._get_state(vehicle_id)
+        t_adopt = message.t_recv if t_adopt is None else float(t_adopt)
+        record = self.lifecycle.adopt(
+            message,
+            vehicle_id=vehicle_id,
+            vehicle_position=state.x_v,
+            eligible_vehicles=self.eligible_vehicles,
+            t_adopt=t_adopt,
+            ttl_net=self.config.TTL_net,
+            ttl_info=self.config.TTL_info,
+        )
+        if record.reject_code is not None or message.kind == "PLACEBO":
+            return record
+        active = self._active[vehicle_id]
+        if not active:
+            state.v_base = float(state.v_v)
+            state.v_tgt = self.config.factor * state.v_base
+        record.v_base = state.v_base
+        record.v_tgt = state.v_tgt
+        active.append(_ActiveMessage(message, record))
+        state.active_message_ids = [item.message.message_id for item in active]
+        return record
+
+    # The explicit alias makes the adoption stage easy to call from adapters.
+    adopt = adopt_message
+
+    def _expire_active(self, state: VehicleState, now: float) -> None:
+        retained: list[_ActiveMessage] = []
+        for item in self._active[state.vehicle_id]:
+            record = item.record
+            if record.t_adopt is None:
+                continue
+            if now - record.t_adopt > self.config.TTL_ctrl:
+                record.exit_reason = "TTL"
+            elif state.x_v > item.message.x_src + self.config.L_clear:
+                record.exit_reason = "PASSED_SRC"
+            elif state.v_tgt is not None and state.v_v <= state.v_tgt:
+                record.exit_reason = "BELOW_TGT"
+            else:
+                retained.append(item)
+            if record.exit_reason is not None:
+                self._last_exit[state.vehicle_id] = record.exit_reason
+        self._active[state.vehicle_id] = retained
+        state.active_message_ids = [item.message.message_id for item in retained]
+
+    def request_control(self, vehicle_id: int, now: float) -> ControlResult:
+        state = self._get_state(vehicle_id)
+        self._expire_active(state, float(now))
+        active = self._active[vehicle_id]
+        item = active[-1] if active else None
+        if item is None or state.v_tgt is None:
+            return ControlResult(state.a_hdm, math.inf, False, None, self._last_exit[vehicle_id])
+        record = item.record
+        valid = (
+            now - float(record.t_adopt) <= self.config.TTL_ctrl
+            and state.x_v <= item.message.x_src + self.config.L_clear
+            and state.v_v > state.v_tgt
+        )
+        if not valid:
+            return ControlResult(state.a_hdm, math.inf, False, record, record.exit_reason)
+        if item.message.kind == "PLACEBO":
+            return ControlResult(state.a_hdm, math.inf, False, record)
+        a_msg = max((state.v_tgt - state.v_v) / self.config.T_horizon, -3.0)
+        u_cmd = min(state.a_hdm, a_msg)
+        record.update_state("ACTIONABLE")
+        return ControlResult(u_cmd, a_msg, True, record)
+
+    # Stage-specific alias used by small integrations.
+    control_request = request_control
+
+    def apply_safety(
+        self,
+        vehicle_id: int,
+        control: ControlResult,
+        *,
+        lead: Optional[VehicleState] = None,
+    ) -> SafetyResult:
+        state = self._get_state(vehicle_id)
+        result = self.safety_layer.project(state, control.u_cmd, lead=lead)
+        if result.u_safe is None:
+            return result
+        if control.record is not None and control.active and math.isfinite(control.a_msg):
+            if result.u_safe > control.u_cmd + self.config.delta_a:
+                control.record.suppress_code = "SUPPRESSED"
+                control.record.update_state("SUPPRESSED")
+            elif result.u_safe < control.u_cmd - self.config.delta_a:
+                control.record.suppress_code = "SAFETY_OVERRIDE"
+                control.record.update_state("SAFETY_OVERRIDE")
+        return result
+
+    safety = apply_safety
+
+    def execute(self, vehicle_id: int, safety_result: SafetyResult) -> Optional[float]:
+        state = self._get_state(vehicle_id)
+        return self.executor.apply(state, safety_result.u_safe)
+
+    def step(
+        self,
+        vehicle_id: int,
+        now: float,
+        *,
+        message: Optional[Message] = None,
+        lead: Optional[VehicleState] = None,
+        t_adopt: Optional[float] = None,
+    ) -> StepResult:
+        state = self._get_state(vehicle_id)
+        if message is not None:
+            self.adopt_message(message, vehicle_id, t_adopt=t_adopt)
+        control = self.request_control(vehicle_id, now)
+        safety = self.apply_safety(vehicle_id, control, lead=lead)
+        a_exec = self.execute(vehicle_id, safety)
+        if a_exec is not None:
+            next_v = max(0.0, state.v_v + a_exec * self.config.dt)
+            state.x_v += 0.5 * (state.v_v + next_v) * self.config.dt
+            state.v_v = next_v
+        return StepResult(control, safety, a_exec, state.x_v, state.v_v)
+
+    def finish_responses(self) -> None:
+        for record in self.records:
+            if record.t_adopt is not None and record.t_resp is None:
+                mark_right_censored(record)
+
+    def set_response(self, record: LifecycleRecord, t_resp: Optional[float]) -> None:
+        record.t_resp = None if t_resp is None else float(t_resp)
+        record.censored = t_resp is None
+
+    @staticmethod
+    def detect_response(*args, **kwargs) -> Optional[float]:
+        return ResponseDetector.first_response(*args, **kwargs)
+
+
+__all__ = [
+    "ControlResult",
+    "ControllerConfig",
+    "ControllerV7",
+    "Executor",
+    "ResponseDetector",
+    "SafetyLayer",
+    "SafetyResult",
+    "StepResult",
+    "VehicleState",
+]
