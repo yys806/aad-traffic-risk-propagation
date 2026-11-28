@@ -26,6 +26,7 @@ STATES = {
     "SAFETY_OVERRIDE",
 }
 REJECT_CODES = {"R_PAYLOAD", "R_ELIGIBLE", "R_BEHIND", "R_STALE"}
+_STICKY_STATES = {"SUPPRESSED", "SAFETY_OVERRIDE"}
 EXIT_REASONS = {"TTL", "PASSED_SRC", "BELOW_TGT"}
 
 
@@ -70,6 +71,13 @@ class LifecycleRecord:
     def update_state(self, state: str) -> None:
         if state not in STATES:
             raise ValueError(f"unknown lifecycle state: {state}")
+        # 状态只升不降：一旦记过 SUPPRESSED / SAFETY_OVERRIDE，后续帧的
+        # ACTIONABLE 不得把它抹掉（否则日志出现 state=ACTIONABLE 却挂着
+        # suppress_code=SUPPRESSED 的自相矛盾记录）。
+        if state in _STICKY_STATES and self.state in _STICKY_STATES:
+            return
+        if state == "ACTIONABLE" and self.state in _STICKY_STATES:
+            return
         self.state = state
 
     def as_dict(self) -> dict[str, Any]:

@@ -308,12 +308,27 @@ def main():
 
     print("\n=== 判据 2：安慰剂臂 (0,1) 与基线 (0,0) 逐位相同 ===")
     plac_ok = True
-    for key in ["hist_x", "hist_v", "hist_a"]:
+    # 轨迹与全部风险指标、横向状态都要逐位相同
+    for key in ["hist_x", "hist_v", "hist_a", "max_drac", "min_gap",
+                "hist_y", "hist_lane", "hist_lc_active"]:
         a = np.asarray(out["(0,0)"]["res"][key], dtype=float)
         b = np.asarray(out["(0,1)"]["res"][key], dtype=float)
         eq = np.array_equal(a, b)
-        print(f"  {key:8s} equal={eq}  max|diff|={float(np.nanmax(np.abs(a-b))):.3e}")
+        print(f"  {key:14s} equal={eq}  max|diff|={float(np.nanmax(np.abs(a-b))) if a.size else 0:.3e}")
         plac_ok = plac_ok and eq
+    # 控制中间量：消息不主导时 u_cmd 必须恒等于 a_hdm
+    u01 = np.asarray(out["(0,1)"]["hook"].u_cmd_hist)
+    h01 = np.asarray(out["(0,1)"]["hook"].a_hdm_hist)
+    dev_u = float(np.max(np.abs(u01 - h01)))
+    print(f"  u_cmd 与 a_hdm 最大偏差 {dev_u:.3e}（应 0）")
+    plac_ok = plac_ok and dev_u < 1e-12
+    # 换道事件与 PET 也要一致
+    lc0 = len(out["(0,0)"]["res"].get("lc_events") or [])
+    lc1 = len(out["(0,1)"]["res"].get("lc_events") or [])
+    pet0 = len(out["(0,0)"]["res"].get("pet_events") or [])
+    pet1 = len(out["(0,1)"]["res"].get("pet_events") or [])
+    print(f"  换道事件 {lc0} vs {lc1}；PET {pet0} vs {pet1}")
+    plac_ok = plac_ok and (lc0 == lc1) and (pet0 == pet1)
     checks.append(("安慰剂零副作用", plac_ok))
 
     print("\n=== 判据 3：(1,1) 与 (1,0) 有可测差异 ===")

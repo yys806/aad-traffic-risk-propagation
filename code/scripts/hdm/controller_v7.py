@@ -389,9 +389,13 @@ class ControllerV7:
         if result.u_safe is None:
             return result
         if control.record is not None and control.active and math.isfinite(control.a_msg):
+            # SUPPRESSED 只记「消息主导且约束削弱了减速度」；跟驰主导时的 jerk
+            # 限幅不属于消息压制（审计指出原实现漏了这一条）。
+            message_dominant = control.a_msg < state.a_hdm
             if result.u_safe > control.u_cmd + self.config.delta_a:
-                control.record.suppress_code = "SUPPRESSED"
-                control.record.update_state("SUPPRESSED")
+                if message_dominant:
+                    control.record.suppress_code = "SUPPRESSED"
+                    control.record.update_state("SUPPRESSED")
             elif result.u_safe < control.u_cmd - self.config.delta_a:
                 control.record.suppress_code = "SAFETY_OVERRIDE"
                 control.record.update_state("SAFETY_OVERRIDE")
