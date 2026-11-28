@@ -464,6 +464,7 @@ def run(
     mobil_dry_run=False,
     fixed_vehicles=(0,),
     v0_init=None,
+    acc_hook=None,
 ):
     """三车道 + MOBIL 换道 HDM 仿真内核。
 
@@ -670,6 +671,13 @@ def run(
             preclip_max_cars = max(preclip_max_cars, int(_ex))
 
         new_acc = np.minimum(np.maximum(new_acc, -bmax_arr), P.a)
+
+        # 挂载点：控制器接管加速度（acc_hook=None 时行为完全不变）
+        if acc_hook is not None:
+            new_acc = acc_hook(
+                k=k, t=t_end, x=x, v=v, a_hdm=new_acc,
+                lane=lane, lane_index=lane_index,
+            )
         v_new = np.maximum(v + new_acc * dt, 0.0)
         acc = new_acc
         if msg_state is not None:
