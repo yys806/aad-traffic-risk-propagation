@@ -624,6 +624,7 @@ def run(
     v_prev = v.copy()
     # 源车恢复完成后交还跟驰模型：跟驰计算不再把它当固定车，但风险统计仍排除它
     head_released = False
+    head_v_start = None   # 接管那一刻源车的实际速度（避免速度跳变、保证四臂同源）
 
     e = np.exp(-dt / P.taur)
     sq = np.sqrt(2.0 * dt / P.taur)
@@ -632,7 +633,10 @@ def run(
     for k in range(total):
         t = k * dt
         t_end = (k + 1) * dt
-        if 0 in fixed_set and v_target is not None:
+        # 🔴 只在**预热结束之后**才接管源车。预热期让它正常跟驰，否则无事件臂与
+        # 事件臂的源车从第 0 秒就分叉（事件臂被写死 v_eq、无事件臂按跟驰），
+        # 四臂的源车轨迹不可比（实测 t_evt 时刻位置差 7.8 m）。
+        if 0 in fixed_set and v_target is not None and t >= warm:
             # 🔴 只有**有事件**时源车才被外部速度剖面驱动。无事件臂（v_target=None）里
             # 若仍写死 v[0]=v_eq，源车会以平衡车速追穿已因噪声降速的前车（实测 −4.97 重叠）。
             # 外部速度剖面只在事件窗口内生效；恢复完成必须**交还跟驰模型**，
@@ -642,8 +646,11 @@ def run(
                 _t_recover = abs(v_eq - v_target) / max(head_recover_rate, 1e-9)
                 _release = warm + ramp + head_hold + _t_recover
             if _release is None or t <= _release:
+                if head_v_start is None:
+                    head_v_start = float(v[0])
                 v[0] = head_profile(t, v_eq, v_target, warm, ramp,
-                                    hold=head_hold, recover_rate=head_recover_rate)
+                                    hold=head_hold, recover_rate=head_recover_rate,
+                                    v_start=head_v_start)
                 acc[0] = 0.0
             elif not head_released:
                 head_released = True
@@ -719,9 +726,11 @@ def run(
                     )
 
         # 3) 纵向跟驰加速度（换道过渡期全程连续，同时受双车道前车约束）
+        # 预热期（t < warm）源车也必须正常跟驰：否则有事件的臂会把源车加速度置零、
+        # 速度冻结在初值，与无事件臂从第 0 秒就分叉（实测位置差 7.8 m）。
         # 无事件（v_target=None）或事件已恢复完成时，**只有源车（0 号）**交还跟驰模型，
         # 其余 fixed_vehicles 必须原样保留——否则会把调用方固定的其它车一并解除。
-        if head_released or v_target is None:
+        if head_released or v_target is None or t < warm:
             acc_fixed = tuple(v for v in fixed_vehicles if int(v) != 0)
         else:
             acc_fixed = fixed_vehicles

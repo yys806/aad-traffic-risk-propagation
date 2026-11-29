@@ -23,6 +23,7 @@ import controller_v7 as C  # noqa: E402
 from run_070a_v7_smoke import ControllerHook, build_message  # noqa: E402
 
 DT = 0.05
+R_MSG = 1000.0   # 消息接收半径（米）：只发给源车上游 0 < d_up <= 1000 m 的车
 WARM = 20.0
 RAMP = 6.0
 V_TARGET_EVENT = 3.0
@@ -87,8 +88,12 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False):
-    """arm: 00 / 01 / 10 / 11"""
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket"):
+    """arm: 00 / 01 / 10 / 11 / 11b
+
+    msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
+    msg_mode="gradient" = 11b 距离渐变（协议锁 v1.4 §3.2）
+    """
     src, opn = arm[0] == "1", arm[1] == "1"
     # 每车道车数由**车头距**决定：pitch = L / n_per_lane 必须等于 hw
     n_per_lane = int(round(L / hw))
@@ -119,9 +124,17 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
             config=C.ControllerConfig(
                 factor=0.70, dt=DT, tau_act=0.2, T_act=0.3,
                 a_min=-9.0, a_max=1.0, delta_a=0.05,
+                # 规格 0.7.9：追队尾模式不因「降到目标以下」而失效，改为进入队列才退出
+                exit_on_below_target=(msg_mode != "chase"),
+                v_queue=V_TARGET_EVENT,
+                # 追队尾模式：环形坐标 + 退出由「进入队列/越过源车」决定，
+                # TTL 放宽到远大于观测窗，避免乘早失效
+                period=(L if msg_mode == "chase" else 0.0),
+                TTL_ctrl=(1.0e9 if msg_mode == "chase" else 120.0),
             ),
         )
-        hook = ControllerHook(ctl, N, fixed_vehicles=(0,), period=L)
+        hook = ControllerHook(ctl, N, fixed_vehicles=(0,), period=L, r_msg=R_MSG,
+                              only_src_lane=True, msg_mode=msg_mode)
 
         def acc_hook(**kw):
             # 源事件确立时刻记录源车状态；有消息臂在此时投递
@@ -157,6 +170,8 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         head_hold=hold,
         acc_hook=acc_hook,
     )
+    if hook is not None:
+        res["_hook"] = hook          # 供实现检查读取计数，不参与任何数值计算
     elapsed = time.time() - t0
 
     mg = np.asarray(res["min_gap"], dtype=float)[1:]
@@ -183,6 +198,13 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         max_drac=float(np.nanmax(drac)) if np.isfinite(drac).any() else None,
         contact_frames=res.get("contact_frames"),
         infeasible=res["hook"].infeasible_steps if "hook" in res else None,
+        safety_override_steps=(hook.override_steps if hook is not None else None),
+        safety_override_max_delta=(round(hook.override_max_delta, 3) if hook is not None else None),
+        collision_avoid_steps=(hook.collision_avoid_steps if hook is not None else None),
+        msg_rx_count=(hook.last_rx_count if hook is not None else None),
+        jerk_steps=(hook.jerk_steps if hook is not None else None),
+        collision_avoid_impulse=(round(hook.collision_avoid_impulse, 2) if hook is not None else None),
+        jerk_impulse=(round(hook.jerk_impulse, 2) if hook is not None else None),
         x_src=x_src,
         edi=round(edi, 4),
         edi_fixed_anchor=round(edi_fix, 4),

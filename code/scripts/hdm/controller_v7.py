@@ -35,6 +35,14 @@ from msg_lifecycle import (
 class ControllerConfig:
     factor: float = 0.70
     T_horizon: float = 5.0
+    # 协议锁 v1.5 §六：'追队尾' 模式专用。
+    # exit_on_below_target=False 时，消息不再因「车速降到目标以下」而失效（那正是
+    # 「物理分配」退化成静态限速台阶的原因），改为「进入队列才退出」。
+    exit_on_below_target: bool = True
+    v_queue: float = 3.0
+    # 周期路网长度。>0 时「是否已越过源车」改用环形距离判定，
+    # 否则车辆坐标累加绕环后会静默失效（2026-11-29 实测 bug）。
+    period: float = 0.0
     TTL_net: float = 2.0
     TTL_info: float = 30.0
     TTL_ctrl: float = 120.0
@@ -79,6 +87,9 @@ class SafetyResult:
     status: str
     avoidable: Optional[bool]
     min_predicted_gap: Optional[float]
+    # 安全层为什么改写了指令：COLLISION_AVOID（碰撞避免接管）/ JERK（舒适性限幅）/ None（未改写）
+    # 两者性质完全不同：前者是救命的，后者只是舒适性，混在一起统计会把消息的效应算歪。
+    reason: Optional[str] = None
 
 
 @dataclass
@@ -275,7 +286,8 @@ class SafetyLayer:
             # 全仓无人读取（只有 INFEASIBLE 分支把它写进日志），因此这里返回
             # 直接指令的净距即可，不必为它补算 61 个候选——那会把提速全部抵消。
             u_safe = self._propagate_acceleration(state.u_safe_previous, physical, comfort)
-            return SafetyResult(u_safe, "OK", True, ordinary_gap)
+            reason = "JERK" if u_safe < physical - self.config.delta_a else None
+            return SafetyResult(u_safe, "OK", True, ordinary_gap, reason)
 
         # 慢路径：直接指令会撞，才展开全部候选找可行解。
         # 必须把已知的 ordinary_gap 一起纳入 max/argmax —— 原实现是 62 个一起算的，
@@ -287,7 +299,8 @@ class SafetyLayer:
         if best_gap < 0.0:
             return SafetyResult(None, "INFEASIBLE", False, best_gap)
         u_safe = float(candidates[int(np.argmax(gaps))])
-        return SafetyResult(u_safe, "OK", True, best_gap)
+        reason = "COLLISION_AVOID" if u_safe < physical - self.config.delta_a else None
+        return SafetyResult(u_safe, "OK", True, best_gap, reason)
 
 
 class ResponseDetector:
@@ -372,6 +385,7 @@ class ControllerV7:
         vehicle_id: int,
         *,
         t_adopt: Optional[float] = None,
+        factor_eff: Optional[float] = None,
     ) -> LifecycleRecord:
         state = self._get_state(vehicle_id)
         t_adopt = message.t_recv if t_adopt is None else float(t_adopt)
@@ -389,7 +403,10 @@ class ControllerV7:
         active = self._active[vehicle_id]
         if not active:
             state.v_base = float(state.v_v)
-            state.v_tgt = self.config.factor * state.v_base
+            # factor_eff=None 时沿用 config.factor（旧行为不变）；
+            # 给定时按「按距离衰减」的有效倍数设定目标速度。
+            f_eff = self.config.factor if factor_eff is None else float(factor_eff)
+            state.v_tgt = f_eff * state.v_base
         record.v_base = state.v_base
         record.v_tgt = state.v_tgt
         active.append(_ActiveMessage(message, record))
@@ -407,7 +424,7 @@ class ControllerV7:
                 continue
             if now - record.t_adopt > self.config.TTL_ctrl:
                 record.exit_reason = "TTL"
-            elif state.x_v > item.message.x_src + self.config.L_clear:
+            elif self._passed_source(state, item.message):
                 record.exit_reason = "PASSED_SRC"
             elif state.v_tgt is not None and state.v_v <= state.v_tgt:
                 record.exit_reason = "BELOW_TGT"
@@ -418,6 +435,14 @@ class ControllerV7:
         self._active[state.vehicle_id] = retained
         state.active_message_ids = [item.message.message_id for item in retained]
 
+    def _passed_source(self, state: VehicleState, message: Message) -> bool:
+        """是否已越过源车且超出 L_clear。period>0 时用环形距离，避免坐标累加后失效。"""
+        if self.config.period > 0.0:
+            ahead = (float(state.x_v) - float(message.x_src)) % self.config.period
+            # 已越过源车：前向弧长很小（≤ L_clear）；仍在上游时该值接近 period
+            return 0.0 < ahead <= self.config.L_clear
+        return float(state.x_v) > float(message.x_src) + self.config.L_clear
+
     def request_control(self, vehicle_id: int, now: float) -> ControlResult:
         state = self._get_state(vehicle_id)
         self._expire_active(state, float(now))
@@ -426,10 +451,15 @@ class ControllerV7:
         if item is None or state.v_tgt is None:
             return ControlResult(state.a_hdm, math.inf, False, None, self._last_exit[vehicle_id])
         record = item.record
+        if self.config.exit_on_below_target:
+            still_actionable = state.v_v > state.v_tgt
+        else:
+            # 进入队列（到达排队速度）才退出，不在「降到目标」时退出
+            still_actionable = state.v_v > self.config.v_queue + 0.5
         valid = (
             now - float(record.t_adopt) <= self.config.TTL_ctrl
-            and state.x_v <= item.message.x_src + self.config.L_clear
-            and state.v_v > state.v_tgt
+            and not self._passed_source(state, item.message)
+            and still_actionable
         )
         if not valid:
             return ControlResult(state.a_hdm, math.inf, False, record, record.exit_reason)

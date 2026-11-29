@@ -74,7 +74,7 @@ def equilibrium_speed(hw):
 
 
 # ---------------- 共享件 1：头车速度剖面 ----------------
-def head_profile(t, v_eq, v_target, warm, ramp, hold=None, recover_rate=1.5):
+def head_profile(t, v_eq, v_target, warm, ramp, hold=None, recover_rate=1.5, v_start=None):
     """头车在时刻 t 的目标速度。t 为**步初**时刻。
 
     hold=None 时与旧版逐位相同（降到 v_target 后永久维持）。
@@ -85,9 +85,12 @@ def head_profile(t, v_eq, v_target, warm, ramp, hold=None, recover_rate=1.5):
         return v_eq
     if t < warm:
         return v_eq
+    # v_start：接管那一刻源车的实际速度。预热期它按跟驰跑，速度未必等于 v_eq；
+    # 用实际速度起降可避免接管帧的速度跳变（也让四臂在 t_evt 前完全一致）。
+    v0 = v_eq if v_start is None else float(v_start)
     tw = t - warm
     if tw < ramp:
-        return v_eq + (v_target - v_eq) * (tw / ramp)
+        return v0 + (v_target - v0) * (tw / ramp)
     if hold is None:
         return v_target
     if tw < ramp + hold:

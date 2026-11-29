@@ -75,8 +75,40 @@ class ControllerHook:
     VehicleState 必须跨帧复用同一对象，只原地改数值。
     """
 
-    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None):
+    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None,
+                 r_msg=None, only_src_lane=False, msg_mode="blanket"):
         self.ctl = ctl
+        # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
+        # 给定时只让「源车上游 0 < d_up <= r_msg」的车接收，符合协议锁。
+        self.r_msg = None if r_msg is None else float(r_msg)
+        # 消息策略（协议锁 v1.4）：
+        #   "blanket"  = 11a 一刀切，全部接收车降到 config.factor 倍（旧行为）
+        #   "gradient" = 11b 距离渐变，v_tgt,i = v_src + (v_i - v_src) * d_i / R_MSG
+        #                最近的车目标≈源车速度，边界上的车基本不降速 → 不产生速度台阶
+        assert msg_mode in ("blanket", "gradient", "chase"), msg_mode
+        self.msg_mode = msg_mode
+        # "chase" 模式（规格 0.7.9）：每 1 s 重发，发给 0<d<=r_msg 且尚未激活的车，
+        # 减速按「到预测队尾的距离」每帧重算。
+        self.msg_period = 1.0          # 重发周期（秒）
+        self.w_tail = -3.18            # 队尾激波速度（m/s，负=向上游），由基本图算出
+        self.tail_x0 = None            # t_evt 时刻源车位置（队尾锚点）
+        self.tail_t0 = None            # t_evt
+        self.v_queue_chase = 3.0       # 排队稳态速度
+        self._last_resend = -1e9
+        self.resend_count = 0
+        self.total_rx_unique = set()   # 全期累计收到消息的车（用于覆盖检查）
+        self.chase_log = []            # (t, vid, d_tail, v, a_msg) 抽样，最多 200 条
+        self.pending_msg = None        # chase 模式下长期持有的消息对象
+        # 甲方案（闭环修正）：每 1 s 用「源车道最靠上游的慢车」估计真实队尾，
+        # 与解析预测取距离上的 min。慢车判据与退出规则共用 v_queue + 0.5。
+        self.x_tail_obs = None         # 观测到的队尾位置
+        self.obs_buffer = 50.0         # 观测队尾的安全缓冲（米）
+        self.tail_dev_frames = 0       # 解析预测比观测多出 >50 m 的帧数（放行判据 1）
+        self.clip3_frames = 0          # a_msg 被截到 −3 的帧数（放行判据 2）
+        self.ctrl_frames = 0           # 受消息控制的帧数（作分母）
+        # 关换道时，事件只在一条车道上发生，旁车道车不可能被它影响；
+        # 只发源车道属于物理因果约束，不是调参。
+        self.only_src_lane = bool(only_src_lane)
         # 周期环绕：安全层内部用绝对位置算前车间距，跨接缝时会把前车算成身后 L 米，
         # 必须在传入前把前车位置折算到「本车前方最近的那个等价位置」。
         self.period = None if period is None else float(period)
@@ -88,8 +120,18 @@ class ControllerHook:
         self.a_msg_hist = []
         self.a_hdm_hist = []
         self.infeasible_steps = 0
+        self.override_steps = 0        # 安全层改写了指令的帧数（两类合计）
+        self.override_max_delta = 0.0  # 介入幅度最大值
+        self.collision_avoid_steps = 0 # 碰撞避免接管帧数（真正救命的）
+        self.jerk_steps = 0            # 纯舒适性 jerk 限幅帧数
+        self.collision_avoid_impulse = 0.0  # 碰撞避免的额外制动冲量 ∫max(0,u_cmd-u_safe)dt
+        self.jerk_impulse = 0.0             # jerk 限幅的额外制动冲量
         self.infeasible_log = []          # (t, veh, min_pred_gap)
         self.pending = None               # (message, t_deliver)
+        self.last_rx_count = 0            # 上一条消息实际接收车数
+        self.per_vehicle_override = {}    # 逐车安全层改写帧数
+        self.per_vehicle_rx = set()       # 实际接收消息的车号
+
 
     def _state(self, vid: int) -> C.VehicleState:
         st = self.states.get(vid)
@@ -135,10 +177,101 @@ class ControllerHook:
         if self.pending is not None:
             message, t_deliver = self.pending
             if t >= t_deliver:
+                n_rx = 0
                 for vid in range(1, self.n_veh):
+                    if self.only_src_lane and int(lane[vid]) != int(lane[0]):
+                        continue
+                    if self.r_msg is not None:
+                        dx = float(message.x_src) - float(x[vid])
+                        d_up = (dx % self.period) if self.period else dx
+                        if not (0.0 < d_up <= self.r_msg):
+                            continue
                     self._state(vid)
-                    self.ctl.adopt_message(message, vid, t_adopt=float(t))
+                    f_eff = None
+                    if self.msg_mode == "gradient":
+                        v_i = float(v[vid])
+                        if v_i <= 1e-6:
+                            continue
+                        if self.r_msg is None:
+                            f_eff = None          # 未定义接收半径，退回一刀切
+                        else:
+                            # 丙方案（协议锁 v1.5）：按物理可行性分配，
+                            # 「让这辆车正好在到达队尾时降到排队速度」所需的恒定减速度
+                            #   a_need = (v_q^2 - v_i^2) / (2 * d)
+                            # 天然随距离递减：远处几乎不动，近处才用得到满刹车，不产生速度台阶。
+                            a_need = (MSG_QUEUE_SPEED ** 2 - v_i ** 2) / (2.0 * max(d_up, 1.0))
+                            a_need = max(-3.0, min(0.0, a_need))
+                            # 控制器用 a_msg = max((v_tgt - v)/T_horizon, -3)，
+                            # 故等效目标速度取 v_target = v_i + T_horizon * a_need
+                            T_h = float(self.ctl.config.T_horizon)
+                            v_tgt = v_i + T_h * a_need
+                            f_eff = min(1.0, max(0.0, v_tgt / v_i))
+                    self.ctl.adopt_message(message, vid, t_adopt=float(t), factor_eff=f_eff)
+                    self.per_vehicle_rx.add(int(vid))
+                    n_rx += 1
+                self.last_rx_count = n_rx
                 self.pending = None
+                if self.msg_mode == "chase":
+                    # 锚定队尾：t_evt 时刻源车位置 + 激波速度
+                    self.tail_x0 = float(message.x_src)
+                    self.tail_t0 = float(message.t_evt)
+                    self.pending_msg = message
+
+        # ---- 第二步之二：追队尾模式，每帧重算目标速度（规格 0.7.9 N1+N3）----
+        if self.msg_mode == "chase" and self.tail_x0 is not None and self.r_msg is not None:
+            x_tail = self.tail_x0 + self.w_tail * (t - self.tail_t0)
+            resend = (t - self._last_resend) >= self.msg_period
+            if resend:
+                self._last_resend = t
+                self.resend_count += 1
+                # 观测队尾：源车道内速度已进入排队状态的车里，离源车最远的那个
+                x_src_now = float(x[0])
+                best_d, best_x = -1.0, None
+                for j in range(1, self.n_veh):
+                    if int(lane[j]) != int(lane[0]):
+                        continue
+                    if float(v[j]) > self.v_queue_chase + 0.5:
+                        continue
+                    d_up = (x_src_now - float(x[j])) % self.period
+                    if d_up > best_d:
+                        best_d, best_x = d_up, float(x[j])
+                if best_x is not None:
+                    self.x_tail_obs = best_x
+            for vid in range(1, self.n_veh):
+                if self.only_src_lane and int(lane[vid]) != int(lane[0]):
+                    continue
+                d_tail_ana = (x_tail - float(x[vid])) % self.period
+                if self.x_tail_obs is not None:
+                    d_tail_obs = (self.x_tail_obs - float(x[vid])) % self.period
+                    # Claude 要求：在距离上取 min，不在坐标上取 min（避免环形回绕）
+                    d_tail = min(d_tail_ana, max(d_tail_obs - self.obs_buffer, 1.0))
+                    # 放行判据 1：解析预测比实际队尾多出 >50 m
+                    if (d_tail_ana - d_tail_obs) > 50.0:
+                        self.tail_dev_frames += 1
+                else:
+                    d_tail = d_tail_ana
+                if not (0.0 < d_tail <= self.r_msg):
+                    continue
+                v_i = float(v[vid])
+                if v_i <= self.v_queue_chase + 0.5:
+                    continue                     # 已进入队列，不再干预
+                if vid not in self.per_vehicle_rx:
+                    # 首次进入接收范围才登记（生命周期记录只建一次）
+                    self._state(vid)
+                    self.ctl.adopt_message(self.pending_msg, vid, t_adopt=float(t))
+                    self.per_vehicle_rx.add(int(vid))
+                    self.total_rx_unique.add(int(vid))
+                # 每帧重算所需减速度并覆盖 v_tgt
+                a_need = (self.v_queue_chase ** 2 - v_i ** 2) / (2.0 * max(d_tail - 6.5, 1.0))
+                a_need = max(-3.0, min(0.0, a_need))
+                self.ctrl_frames += 1
+                if a_need <= -3.0 + 1e-9:
+                    self.clip3_frames += 1
+                T_h = float(self.ctl.config.T_horizon)
+                self._state(vid).v_tgt = v_i + T_h * a_need
+                if len(self.chase_log) < 200 and resend:
+                    self.chase_log.append((round(t, 2), int(vid), round(d_tail, 1),
+                                           round(v_i, 2), round(a_need, 3)))
 
         # ---- 第三步：逐车请求-安全-执行 ----
         for vid in range(self.n_veh):
@@ -162,6 +295,18 @@ class ControllerHook:
             else:
                 safety = self.ctl.apply_safety(vid, control, lead=lead)
 
+            if safety.u_safe is not None and safety.u_safe < control.u_cmd - self.ctl.config.delta_a:
+                self.override_steps += 1
+                d = control.u_cmd - safety.u_safe
+                if d > self.override_max_delta:
+                    self.override_max_delta = d
+                if getattr(safety, "reason", None) == "COLLISION_AVOID":
+                    self.collision_avoid_steps += 1
+                    self.per_vehicle_override[vid] = self.per_vehicle_override.get(vid, 0) + 1
+                    self.collision_avoid_impulse += d * self.ctl.config.dt
+                elif getattr(safety, "reason", None) == "JERK":
+                    self.jerk_steps += 1
+                    self.jerk_impulse += d * self.ctl.config.dt
             if safety.u_safe is None:
                 # 不可避撞：不虚构可行解，但兜底动作仍走同一条执行器通道
                 # （保留 τ_act 延迟、T_act 滞后与 jerk 限制），并逐帧记账。
@@ -184,6 +329,12 @@ class ControllerHook:
         self.a_msg_hist.append(a_msg_row)
         self.a_hdm_hist.append(a_hdm_row)
         return a_exec
+
+
+# 协议锁 v1.5 §3.2（2026-11-29）：消息载荷的语义 = 事件稳态排队速度，
+# 即源车最终要维持的蠕行速度。渐进限速按「到达队尾时恰好降到这个速度」反算所需减速度。
+# 该数值是事件定义的一部分（run_076_periodic.V_TARGET_EVENT），不是自由参数。
+MSG_QUEUE_SPEED = 3.0
 
 
 def build_message(kind: str, t_evt: float, x_src: float, v_src: float):
