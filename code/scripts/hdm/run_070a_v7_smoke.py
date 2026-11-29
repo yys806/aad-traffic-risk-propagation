@@ -96,7 +96,7 @@ class ControllerHook:
         self.w_tail = -3.18            # 队尾激波速度（m/s，负=向上游），由基本图算出
         self.tail_x0 = None            # t_evt 时刻源车位置（队尾锚点）
         self.tail_t0 = None            # t_evt
-        self.v_queue_chase = 3.0       # 排队稳态速度
+        self.v_queue_chase = float(ctl.config.v_queue)   # 唯一来源 ControllerConfig.v_queue（r21 缺陷一）
         self._last_resend = -1e9
         self.resend_count = 0
         self.total_rx_unique = set()   # 全期累计收到消息的车（用于覆盖检查）

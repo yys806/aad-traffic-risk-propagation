@@ -88,7 +88,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -126,7 +126,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
                 a_min=-9.0, a_max=1.0, delta_a=0.05,
                 # 规格 0.7.9：追队尾模式不因「降到目标以下」而失效，改为进入队列才退出
                 exit_on_below_target=(msg_mode != "chase"),
-                v_queue=V_TARGET_EVENT,
+                v_queue=float(v_queue),
                 # 追队尾模式：环形坐标 + 退出由「进入队列/越过源车」决定，
                 # TTL 放宽到远大于观测窗，避免乘早失效
                 period=(L if msg_mode == "chase" else 0.0),
@@ -196,6 +196,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     )
     out = dict(
         arm=arm, seed=seed, obs=obs, L=L, hw=hw, N=N, n_per_lane=n_per_lane,
+        v_queue=float(v_queue),
         hold=hold, elapsed_s=round(elapsed, 1),
         min_gap=float(np.nanmin(mg)) if np.isfinite(mg).any() else None,
         max_drac=float(np.nanmax(drac)) if np.isfinite(drac).any() else None,
