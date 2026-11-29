@@ -75,8 +75,11 @@ class ControllerHook:
     VehicleState 必须跨帧复用同一对象，只原地改数值。
     """
 
-    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None,
-                 r_msg=None, only_src_lane=False, msg_mode="blanket"):
+    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None, fix_release=True,
+                 r_msg=None, only_src_lane=False, msg_mode="blanket",
+                 obs_buffer=50.0, d_min=1.0, use_analytic=True, buf_mode="fixed",
+                 a_floor=0.0, d_far=400.0):
+        self.fix_release = fix_release
         self.ctl = ctl
         # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
         # 给定时只让「源车上游 0 < d_up <= r_msg」的车接收，符合协议锁。
@@ -102,10 +105,32 @@ class ControllerHook:
         # 甲方案（闭环修正）：每 1 s 用「源车道最靠上游的慢车」估计真实队尾，
         # 与解析预测取距离上的 min。慢车判据与退出规则共用 v_queue + 0.5。
         self.x_tail_obs = None         # 观测到的队尾位置
-        self.obs_buffer = 50.0         # 观测队尾的安全缓冲（米）
+        # 0.8.0 起改为构造参数：
+        #   buf_mode="fixed"  → 缓冲 = obs_buffer（原 50 m）
+        #   buf_mode="relvel" → 缓冲 = max(v_i − v_tail, 0)·Δt_obs（GPT r10：1 s 观测延迟内相对位移），
+        #                      下限用 d_min（= 6.5 + ε，避免分母奇异），只用观测支
+        self.obs_buffer = float(obs_buffer)
+        self.d_min = float(d_min)
+        self.use_analytic = bool(use_analytic)
+        assert buf_mode in ("fixed", "relvel"), buf_mode
+        self.buf_mode = buf_mode
+        self.dt_obs = self.msg_period      # 观测周期 = 重发周期 = 1.0 s
+        # 0.8.1 远场减速下限（方案乙）：d_tail ≤ d_far 且 v_i > v_q 时，
+        #   a_cmd = min(a_need, −a_floor)；a_floor=0 时行为与 0.8.0 完全一致
+        self.a_floor = float(a_floor)
+        self.d_far = float(d_far)
         self.tail_dev_frames = 0       # 解析预测比观测多出 >50 m 的帧数（放行判据 1）
         self.clip3_frames = 0          # a_msg 被截到 −3 的帧数（放行判据 2）
         self.ctrl_frames = 0           # 受消息控制的帧数（作分母）
+        self.released = set()          # 已入队并永久释放的车（Claude 2026-11-29 修法 1）
+        self.bad_over = 0              # 队尾距离高估 >50 m 的控制帧（判据 1 新口径）
+        self.bad_under = 0             # 低估 >100 m 的控制帧（只记录，不作门槛）
+        self.recontrol_released = 0    # 已释放/在队列内却仍被控制的帧（必须为 0）
+        # r9 探针（只计数，不碰控制）
+        self.clip_cars = set(); self.clip_jump = 0; self.under_in_q = 0
+        self.clip_rows = []   # 0.8.0 诊断：每个截断帧一行 (t, vid, d_tail, d_ana, d_obs, v)
+        self.ctrl_trace = []  # 0.8.0 诊断：每个受控帧一行 (t, vid, v, d_tail)
+        self._x_tail_hist = []        # [(t, x_tail_obs)]= 每次刷新时登记
         # 关换道时，事件只在一条车道上发生，旁车道车不可能被它影响；
         # 只发源车道属于物理因果约束，不是调参。
         self.only_src_lane = bool(only_src_lane)
@@ -236,6 +261,8 @@ class ControllerHook:
                     if d_up > best_d:
                         best_d, best_x = d_up, float(x[j])
                 if best_x is not None:
+                    self._x_tail_hist.append((float(t), float(best_x)))
+                    if len(self._x_tail_hist) > 4: self._x_tail_hist.pop(0)
                     self.x_tail_obs = best_x
             for vid in range(1, self.n_veh):
                 if self.only_src_lane and int(lane[vid]) != int(lane[0]):
@@ -243,8 +270,16 @@ class ControllerHook:
                 d_tail_ana = (x_tail - float(x[vid])) % self.period
                 if self.x_tail_obs is not None:
                     d_tail_obs = (self.x_tail_obs - float(x[vid])) % self.period
-                    # Claude 要求：在距离上取 min，不在坐标上取 min（避免环形回绕）
-                    d_tail = min(d_tail_ana, max(d_tail_obs - self.obs_buffer, 1.0))
+                    v_i0 = float(v[vid])
+                    if self.buf_mode == "relvel":
+                        # GPT r10 B/C：物理不确定性缓冲 = 相对速度 × 观测周期，只用观测支，下限 d_min
+                        buf = max(v_i0 - self.v_queue_chase, 0.0) * self.dt_obs
+                        d_obs_buf = max(d_tail_obs - buf, self.d_min)
+                        d_tail = d_obs_buf
+                    else:
+                        # Claude 要求：在距离上取 min，不在坐标上取 min（避免环形回绕）
+                        d_obs_buf = max(d_tail_obs - self.obs_buffer, self.d_min)
+                        d_tail = min(d_tail_ana, d_obs_buf) if self.use_analytic else d_obs_buf
                     # 放行判据 1：解析预测比实际队尾多出 >50 m
                     if (d_tail_ana - d_tail_obs) > 50.0:
                         self.tail_dev_frames += 1
@@ -253,8 +288,32 @@ class ControllerHook:
                 if not (0.0 < d_tail <= self.r_msg):
                     continue
                 v_i = float(v[vid])
-                if v_i <= self.v_queue_chase + 0.5:
-                    continue                     # 已进入队列，不再干预
+                # 修法 1：第一次进入队列就永久释放，走走停停中重新加速也不再抓回
+                if self.fix_release:
+                    if vid in self.released:
+                        continue
+                    if v_i <= self.v_queue_chase + 0.5:
+                        self.released.add(int(vid))
+                        continue
+                # 修法 2：观测队列内部的车不再控制（避免 d_obs 回绕后 min 取到解析值）
+                if self.fix_release and self.x_tail_obs is not None:
+                    ahead_me = (float(x[0]) - float(x[vid])) % self.period
+                    ahead_tail = (float(x[0]) - float(self.x_tail_obs)) % self.period
+                    if ahead_me < ahead_tail:
+                        continue
+                # 探针（Claude r9 Q1）：这里才是真正「下发了控制」的地方。
+                # 修后若 released/队内检查失效，下面这两个计数会 >0。
+                if vid in self.released:
+                    self.recontrol_released += 1
+                if self.fix_release and self.x_tail_obs is not None:
+                    am = (float(x[0]) - float(x[vid])) % self.period
+                    at = (float(x[0]) - float(self.x_tail_obs)) % self.period
+                    if am < at:
+                        self.recontrol_released += 1
+                # Q1-③：修前臂里，bad_under 帧中有多少车在观测队列内
+                in_q = (self.x_tail_obs is not None and
+                        ((float(x[0]) - float(x[vid])) % self.period) <
+                        ((float(x[0]) - float(self.x_tail_obs)) % self.period))
                 if vid not in self.per_vehicle_rx:
                     # 首次进入接收范围才登记（生命周期记录只建一次）
                     self._state(vid)
@@ -264,9 +323,34 @@ class ControllerHook:
                 # 每帧重算所需减速度并覆盖 v_tgt
                 a_need = (self.v_queue_chase ** 2 - v_i ** 2) / (2.0 * max(d_tail - 6.5, 1.0))
                 a_need = max(-3.0, min(0.0, a_need))
+                # 0.8.1 远场减速下限（方案乙）：远场至少保持 a_floor 的减速度
+                if self.a_floor > 0.0 and d_tail <= self.d_far and v_i > self.v_queue_chase:
+                    a_need = min(a_need, -self.a_floor)
+                # 0.8.0 诊断（判定 A/B）：每受控帧记录 (t, vid, v, d_tail)
+                self.ctrl_trace.append((round(float(t), 2), int(vid), round(float(v_i), 2), round(float(d_tail), 1)))
+                # 判据 1 新口径：只在控制帧上、对真实前方最近慢车比较
+                if self.x_tail_obs is not None:
+                    d_true = (self.x_tail_obs - float(x[vid])) % self.period - 5.0
+                    if d_true > 0:
+                        self.bad_over += 1 if (d_tail - d_true) > 50.0 else 0
+                        self.bad_under += 1 if (d_tail - d_true) < -100.0 else 0
                 self.ctrl_frames += 1
                 if a_need <= -3.0 + 1e-9:
                     self.clip3_frames += 1
+                    self.clip_cars.add(int(vid))
+                    # 0.8.0 诊断：完整记录截断帧的 (t, vid, d_tail, d_ana, d_obs, v_i)，供分布分析
+                    self.clip_rows.append((round(float(t), 2), int(vid), round(d_tail, 1),
+                                           round(d_tail_ana, 1),
+                                           round(d_tail_obs, 1) if self.x_tail_obs is not None else -1.0,
+                                           round(v_i, 2)))
+                    # Q1-②：截断前 1 s 内观测队尾是否阶跃（>= 一个车距 12.6 m）
+                    hist = self._x_tail_hist
+                    if hist and abs(hist[-1][1] - float(self.x_tail_obs)) >= 12.6 and (t - hist[-1][0]) <= 1.0 + 1e-9:
+                        self.clip_jump += 1
+                if in_q:
+                    self.under_in_q += 1 if ((self.x_tail_obs is not None) and
+                        ((float(self.x_tail_obs - float(x[vid])) % self.period - 5.0) > 0) and
+                        ((d_tail - ((float(self.x_tail_obs - float(x[vid])) % self.period - 5.0))) < -100.0)) else 0
                 T_h = float(self.ctl.config.T_horizon)
                 self._state(vid).v_tgt = v_i + T_h * a_need
                 if len(self.chase_log) < 200 and resend:

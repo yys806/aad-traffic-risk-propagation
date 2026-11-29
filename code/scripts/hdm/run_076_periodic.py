@@ -88,7 +88,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket"):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -134,7 +134,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
             ),
         )
         hook = ControllerHook(ctl, N, fixed_vehicles=(0,), period=L, r_msg=R_MSG,
-                              only_src_lane=True, msg_mode=msg_mode)
+                              only_src_lane=True, msg_mode=msg_mode, fix_release=fix_release, **(hook_kw or {}))
 
         def acc_hook(**kw):
             # 源事件确立时刻记录源车状态；有消息臂在此时投递
@@ -185,9 +185,12 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     edi, edi_norm, zone_car_s, segs_in_zone, zone_car_frac = zone_edi(
         res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="tracking"
     )
+    # 协议锁 v1.4 §2.1：目标区 = 源车上游 1.5 km 固定锚（原为 1000.0，与协议不符，2026-11-29 修正）
     edi_fix, edi_fix_norm, zone_s_fix, _, _ = zone_edi(
-        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
+        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
     )
+    # 1.5 km 口径车·秒（P003：此前只输出 1 km 的 zone_car_seconds，配给 1.5 km 分子会错位）
+    zone_car_seconds_fixed_anchor = zone_s_fix
     edi_buf, edi_buf_norm, zone_s_buf, _, _ = zone_edi(
         res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", down=400.0
     )
@@ -209,6 +212,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         edi=round(edi, 4),
         edi_fixed_anchor=round(edi_fix, 4),
         edi_norm_fixed_anchor=round(edi_fix_norm, 6),
+        zone_car_seconds_fixed_anchor=round(zone_s_fix, 1),
         edi_fixed_buffer=round(edi_buf, 4),
         edi_norm_fixed_buffer=round(edi_buf_norm, 6),
         zone_car_seconds_buffer=round(zone_s_buf, 1),
