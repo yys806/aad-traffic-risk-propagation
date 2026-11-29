@@ -19,6 +19,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hdm_core_v3 as V3  # noqa: E402
 from hdm_core_v3 import P  # noqa: E402
+import controller_v7 as C  # noqa: E402
+from run_070a_v7_smoke import ControllerHook, build_message  # noqa: E402
 
 DT = 0.05
 WARM = 20.0
@@ -45,7 +47,7 @@ def build_initial(n_per_lane, hw, L, n_lanes, seed):
     return x, lane
 
 
-def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6):
+def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="fixed", down=0.0):
     """目标区内 EDI（主结局）与区内车·秒。
 
     目标区 = 源车上游 zone_len 米（按行驶方向），环形下用「源车到该车的后退距离」判定：
@@ -62,8 +64,12 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6):
     all_frames = 0
     for k in range(max(k0, 1), n_step):
         xs = hx[k, 1:]
-        d = (x_src - xs) % L
-        in_zone = (d > 1e-9) & (d <= zone_len)
+        # mode="tracking"：窗口锚在**源车当前位置**（源车坐标系上游 zone_len）
+        # mode="fixed"   ：窗口锚在 t_evt 时刻源车位置（绝对空间段）
+        anchor = float(hx[k, 0]) if mode == "tracking" else x_src
+        d = (anchor - xs) % L
+        # 区段 = 锚点上游 zone_len，可再向下游延伸 down 米（覆盖源车前进的距离）
+        in_zone = ((d > 1e-9) & (d <= zone_len)) if down <= 0 else ((d <= zone_len) | (d >= L - down))
         zone_frames += int(in_zone.sum())
         all_frames += len(xs)
         if not in_zone.any():
@@ -81,7 +87,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6):
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False):
     """arm: 00 / 01 / 10 / 11"""
     src, opn = arm[0] == "1", arm[1] == "1"
     # 每车道车数由**车头距**决定：pitch = L / n_per_lane 必须等于 hw
@@ -89,10 +95,44 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     N = n_per_lane * n_lanes
     x_init, lane_init = build_initial(n_per_lane, hw, L, n_lanes, seed)
 
-    # 源车 = 0 号车，放在目标区下游边界外 event_gap 处
-    # 取当前 0 号车的纵向位置为起点，其余车辆随之平移
-    shift = L - L * 0.35  # 源车放在环上 65% 处以远离接缝
-    x_init = x_init - x_init[0] + shift
+    # 🔴 初态必须严格落在一圈内：位置超过 L 会让「单调序 = 环上序」这个前提失效，
+    # 车辆实际跨了两圈，环形前车逻辑会错乱（实测表现为假净距 −5867 / 真追尾 12044）。
+    x_init = x_init % L
+    # 把源车（0 号）旋到环上 65% 处，离接缝足够远
+    shift = (L * 0.65 - x_init[0]) % L
+    x_init = (x_init + shift) % L
+
+    # 自检：同车道沿环一圈的相邻间距必须全部等于 pitch（否则密度口径已经错了）
+    _pitch = L / n_per_lane
+    for li in range(n_lanes):
+        xs = np.sort(x_init[lane_init == li])
+        gaps = np.diff(np.concatenate([xs, [xs[0] + L]]))
+        if not np.allclose(gaps, _pitch, atol=1e-6):
+            raise AssertionError(f"初态间距不等于 pitch={_pitch:.3f}：{gaps[:5]}")
+
+    hook = None
+    acc_hook = None
+    msg_record = None
+    if controller:
+        ctl = C.ControllerV7(
+            eligible_vehicles=range(1, N),
+            config=C.ControllerConfig(
+                factor=0.70, dt=DT, tau_act=0.2, T_act=0.3,
+                a_min=-9.0, a_max=1.0, delta_a=0.05,
+            ),
+        )
+        hook = ControllerHook(ctl, N, fixed_vehicles=(0,), period=L)
+
+        def acc_hook(**kw):
+            # 源事件确立时刻记录源车状态；有消息臂在此时投递
+            nonlocal msg_record
+            if msg_record is None and kw["t"] >= WARM:
+                msg_record = dict(x_src=float(kw["x"][0]), v_src=float(kw["v"][0]))
+                kind = ("RISK" if src else "PLACEBO") if opn else None
+                if kind is not None:
+                    msg = build_message(kind, WARM, msg_record["x_src"], msg_record["v_src"])
+                    hook.pending = (msg, WARM + DT)   # τ_msg = 1 帧（理想通信）
+            return hook(**kw)
 
     t0 = time.time()
     res = V3.run(
@@ -110,11 +150,12 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         n_lanes=n_lanes,
         init_lane=lane_init,
         x_init=x_init,
-        enable_lane_change=True,
+        enable_lane_change=lane_change,
         fixed_vehicles=(0,),
         periodic=True,
         L_period=L,
         head_hold=hold,
+        acc_hook=acc_hook,
     )
     elapsed = time.time() - t0
 
@@ -127,7 +168,13 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     x_src = float(hx[min(k_src, hx.shape[0] - 1), 0])
 
     edi, edi_norm, zone_car_s, segs_in_zone, zone_car_frac = zone_edi(
-        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6
+        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="tracking"
+    )
+    edi_fix, edi_fix_norm, zone_s_fix, _, _ = zone_edi(
+        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
+    )
+    edi_buf, edi_buf_norm, zone_s_buf, _, _ = zone_edi(
+        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", down=400.0
     )
     out = dict(
         arm=arm, seed=seed, obs=obs, L=L, hw=hw, N=N, n_per_lane=n_per_lane,
@@ -138,6 +185,11 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         infeasible=res["hook"].infeasible_steps if "hook" in res else None,
         x_src=x_src,
         edi=round(edi, 4),
+        edi_fixed_anchor=round(edi_fix, 4),
+        edi_norm_fixed_anchor=round(edi_fix_norm, 6),
+        edi_fixed_buffer=round(edi_buf, 4),
+        edi_norm_fixed_buffer=round(edi_buf_norm, 6),
+        zone_car_seconds_buffer=round(zone_s_buf, 1),
         edi_normalized=round(edi_norm, 6),
         zone_car_seconds=round(zone_car_s, 1),
         zone_car_frac=round(zone_car_frac, 4),
@@ -155,10 +207,13 @@ def main():
     ap.add_argument("--hw", type=float, default=45.0)
     ap.add_argument("--hold", type=float, default=15.0)
     ap.add_argument("--json", default=None)
+    ap.add_argument("--no-lc", action="store_true")
+    ap.add_argument("--controller", action="store_true")
     a = ap.parse_args()
 
     t0 = time.time()
-    out, res = run_one(a.arm, a.seed, obs=a.obs, L=a.L, hw=a.hw, hold=a.hold)
+    out, res = run_one(a.arm, a.seed, obs=a.obs, L=a.L, hw=a.hw, hold=a.hold,
+                       lane_change=not a.no_lc, controller=a.controller)
     wall = time.time() - t0
     out["wall_s"] = round(wall, 1)
     print(json.dumps(out, ensure_ascii=False))

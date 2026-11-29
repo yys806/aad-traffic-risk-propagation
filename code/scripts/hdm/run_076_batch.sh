@@ -4,6 +4,7 @@
 #   例：bash run_076_batch.sh "00 10" "0 1 2 3 4 5 6 7 8 9"
 set -u
 ARMS=${1:-"00 10"}
+NOLC=${3:-"--no-lc"}
 SEEDS=${2:-"0 1 2 3 4 5 6 7 8 9"}
 PY=D:/miniconda/python.exe
 DIR=D:/shen/TJU/AAD/code/scripts/hdm
@@ -15,7 +16,7 @@ run_one() {
   local arm=$1 s=$2
   local j="$OUT/arm${arm}_s${s}.json"
   if [ -s "$j" ]; then echo "skip $arm s$s"; return 0; fi
-  "$PY" run_076_periodic.py --arm "$arm" --seed "$s" --obs 140 --L 6000 --hw 45 \
+  "$PY" run_076_periodic.py --arm "$arm" --seed "$s" --obs 140 --L 6000 --hw 45 $NOLC \
       --json "$j" > "$OUT/arm${arm}_s${s}.log" 2>&1
   local rc=$?
   echo "done $arm s$s rc=$rc"

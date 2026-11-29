@@ -719,9 +719,12 @@ def run(
                     )
 
         # 3) 纵向跟驰加速度（换道过渡期全程连续，同时受双车道前车约束）
-        # 无事件（v_target=None）时源车不参与外部驱动，必须让它正常跟驰，
-        # 否则加速度被跳过、速度冻结在初值，会追穿周围车流（实测 −4.97 重叠）。
-        acc_fixed = () if (head_released or v_target is None) else fixed_vehicles
+        # 无事件（v_target=None）或事件已恢复完成时，**只有源车（0 号）**交还跟驰模型，
+        # 其余 fixed_vehicles 必须原样保留——否则会把调用方固定的其它车一并解除。
+        if head_released or v_target is None:
+            acc_fixed = tuple(v for v in fixed_vehicles if int(v) != 0)
+        else:
+            acc_fixed = fixed_vehicles
         new_acc = car_accels_multilane(
             k, hist_x, hist_v, hist_a, N, n_a, Tp, dt,
             noise, ws, wv, rng, e, sq, bmax_arr,

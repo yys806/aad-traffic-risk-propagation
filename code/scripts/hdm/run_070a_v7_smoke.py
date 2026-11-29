@@ -75,8 +75,11 @@ class ControllerHook:
     VehicleState 必须跨帧复用同一对象，只原地改数值。
     """
 
-    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,)):
+    def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None):
         self.ctl = ctl
+        # 周期环绕：安全层内部用绝对位置算前车间距，跨接缝时会把前车算成身后 L 米，
+        # 必须在传入前把前车位置折算到「本车前方最近的那个等价位置」。
+        self.period = None if period is None else float(period)
         self.n_veh = n_veh
         self.fixed_vehicles = set(fixed_vehicles)
         self.states: dict[int, C.VehicleState] = {}
@@ -151,7 +154,13 @@ class ControllerHook:
             control = self.ctl.request_control(vid, t)
             u_cmd_row[vid] = control.u_cmd
             a_msg_row[vid] = control.a_msg
-            safety = self.ctl.apply_safety(vid, control, lead=lead)
+            if lead is not None and self.period is not None:
+                saved = lead.x_v
+                lead.x_v = float(x[vid]) + ((saved - float(x[vid])) % self.period)
+                safety = self.ctl.apply_safety(vid, control, lead=lead)
+                lead.x_v = saved
+            else:
+                safety = self.ctl.apply_safety(vid, control, lead=lead)
 
             if safety.u_safe is None:
                 # 不可避撞：不虚构可行解，但兜底动作仍走同一条执行器通道
