@@ -130,6 +130,11 @@ class ControllerHook:
         self.clip_cars = set(); self.clip_jump = 0; self.under_in_q = 0
         self.clip_rows = []   # 0.8.0 诊断：每个截断帧一行 (t, vid, d_tail, d_ana, d_obs, v)
         self.ctrl_trace = []  # 0.8.0 诊断：每个受控帧一行 (t, vid, v, d_tail)
+        # r21 缺陷二探针（Claude r22 提交 A）：只计数，不碰控制
+        self._fresh = set()            # 本帧 hook 刷新过 v_tgt 的车
+        self.stale_ctrl_frames = 0     # 控制器用了未刷新 v_tgt 的帧数（修后必须为 0）
+        self.release_v = []            # 每辆车被释放那一帧的速度
+        self.q_dist = 0.0; self.q_time = 0.0   # Edie 队内空间平均速度的累加量
         self._x_tail_hist = []        # [(t, x_tail_obs)]= 每次刷新时登记
         # 关换道时，事件只在一条车道上发生，旁车道车不可能被它影响；
         # 只发源车道属于物理因果约束，不是调参。
@@ -198,6 +203,14 @@ class ControllerHook:
             st.a_hdm = float(a_hdm[vid])
             a_hdm_row[vid] = st.a_hdm
 
+        # ---- r21 缺陷二探针：Edie 队内空间平均速度（与 msg_mode 无关，无消息臂也算）----
+        if 100.0 <= t < 150.0 and self.period:
+            dt_ = float(self.ctl.config.dt) if self.ctl is not None else 0.05
+            for j in range(1, self.n_veh):
+                if int(lane[j]) == int(lane[0]) and 0.0 < (float(x[0]) - float(x[j])) % self.period <= 200.0:
+                    self.q_dist += float(v[j]) * dt_
+                    self.q_time += dt_
+
         # ---- 第二步：送达消息（必须在本帧状态更新之后）----
         if self.pending is not None:
             message, t_deliver = self.pending
@@ -244,6 +257,7 @@ class ControllerHook:
 
         # ---- 第二步之二：追队尾模式，每帧重算目标速度（规格 0.7.9 N1+N3）----
         if self.msg_mode == "chase" and self.tail_x0 is not None and self.r_msg is not None:
+            self._fresh.clear()   # r21 缺陷二探针：本帧刷新集合清空
             x_tail = self.tail_x0 + self.w_tail * (t - self.tail_t0)
             resend = (t - self._last_resend) >= self.msg_period
             if resend:
@@ -294,6 +308,7 @@ class ControllerHook:
                         continue
                     if v_i <= self.v_queue_chase + 0.5:
                         self.released.add(int(vid))
+                        self.release_v.append(float(v_i))   # r21 缺陷二探针：释放那一帧的速度
                         continue
                 # 修法 2：观测队列内部的车不再控制（避免 d_obs 回绕后 min 取到解析值）
                 if self.fix_release and self.x_tail_obs is not None:
@@ -353,6 +368,7 @@ class ControllerHook:
                         ((d_tail - ((float(self.x_tail_obs - float(x[vid])) % self.period - 5.0))) < -100.0)) else 0
                 T_h = float(self.ctl.config.T_horizon)
                 self._state(vid).v_tgt = v_i + T_h * a_need
+                self._fresh.add(int(vid))   # r21 缺陷二探针：本帧刷新过 v_tgt
                 if len(self.chase_log) < 200 and resend:
                     self.chase_log.append((round(t, 2), int(vid), round(d_tail, 1),
                                            round(v_i, 2), round(a_need, 3)))
@@ -369,6 +385,8 @@ class ControllerHook:
                 lead = self._state(lead_id)
 
             control = self.ctl.request_control(vid, t)
+            if self.msg_mode == "chase" and control.active and vid not in self._fresh:
+                self.stale_ctrl_frames += 1   # r21 缺陷二探针：控制器用了未刷新的旧 v_tgt
             u_cmd_row[vid] = control.u_cmd
             a_msg_row[vid] = control.a_msg
             if lead is not None and self.period is not None:
