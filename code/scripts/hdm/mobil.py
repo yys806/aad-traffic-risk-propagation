@@ -28,6 +28,7 @@ class MobilParams:
     T_lc: float = 3.0           # s，横向过渡时长
     cooldown: float = 5.0       # s，换道冷却期
     min_gap_safe: float = 2.0   # m，物理净距下限（防负净距/贴脸切入）
+    ttc_min_lc: float = 4.0     # s，换道后车 TTC 下限（相对速度门控，替代纯距离）
     ping_pong_window: float = 10.0  # s，防 10 s 内原路来回切（M8）
 
 
@@ -114,7 +115,16 @@ def evaluate_candidate_lane(
             )
     if new_follower is not None:
         gap_nf = _gap(x[veh_id] - x[new_follower], period)
-        if gap_nf < params.min_gap_safe:
+        # 安全门控（标准 MOBIL）：换道后新后车为跟住本车所需的减速度不得超过 b_safe。
+        # 纯几何距离/TTC 不够——换道后本车要跟新车道的车、会被迫减速，而后车无法预判，
+        # 实测固定 30 m 间隙在旁车道 80 m 时仍撞 73 帧、净距 −4.97 m。
+        closing = float(v[new_follower]) - float(v[veh_id])
+        if closing > 0.0 and gap_nf > 1e-6:
+            a_nf = -(closing * closing) / (2.0 * gap_nf)   # 新后车所需减速度（负值）
+        else:
+            a_nf = 0.0
+        ttc_ok = (closing <= 0.0) or (gap_nf / max(closing, 1e-6) >= params.ttc_min_lc)
+        if gap_nf < params.min_gap_safe or not ttc_ok or (-a_nf) > params.b_safe:
             return MobilDecision(
                 veh_id=veh_id, from_lane=from_lane, to_lane=to_lane,
                 approved=False, reason="gap_follower",
