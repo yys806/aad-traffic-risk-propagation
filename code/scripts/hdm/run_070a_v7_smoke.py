@@ -80,6 +80,7 @@ class ControllerHook:
                  obs_buffer=50.0, d_min=1.0, use_analytic=True, buf_mode="fixed",
                  a_floor=0.0, d_far=400.0, ctrl_mode="physics", k_prop=0.4,
                  lc_out=None,
+                 tau_react=0.0,
                  release_mode="tail", release_gap=50.0):
         self.fix_release = fix_release
         self.ctl = ctl
@@ -152,6 +153,10 @@ class ControllerHook:
         # r26 换场景：消息触发的一次性换道通道。外部传入 dict，收到消息的源车道车
         # 在此登记「允许换道的最早时刻」，内核执行后自行删除（一辈子只换一次）。
         self.lc_out = lc_out
+        # AAD 1.3.0：司机反应延迟。收到换道许可后不立即生效，而是等 τ_react 秒后
+        # 才允许换道（非紧急车载提示的人因反应，Green 2000：预期 0.7–0.75 s、
+        # 非预期 1.25 s；AASHTO 有预警约 1.0 s）。默认 0 保证原行为逐位不变。
+        self.tau_react = float(tau_react)
         # 周期环绕：安全层内部用绝对位置算前车间距，跨接缝时会把前车算成身后 L 米，
         # 必须在传入前把前车位置折算到「本车前方最近的那个等价位置」。
         self.period = None if period is None else float(period)
@@ -262,8 +267,9 @@ class ControllerHook:
                         self.ctl.adopt_message(message, vid, t_adopt=float(t), factor_eff=f_eff)
                     self.per_vehicle_rx.add(int(vid))
                     # r26：收到消息即获得一次换道许可（内核负责间隙检查与只换一次）
+                    # AAD 1.3.0：许可不立即生效，等 τ_react 后（司机看提示→决定换道）
                     if self.lc_out is not None:
-                        self.lc_out.setdefault(int(vid), float(t))
+                        self.lc_out.setdefault(int(vid), float(t) + self.tau_react)
                     n_rx += 1
                 self.last_rx_count = n_rx
                 self.pending = None
