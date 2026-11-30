@@ -92,13 +92,16 @@ class LaneIndex:
             l_id = int(self.lane[i])
             self.primary[l_id].append(i)
 
-        # 排序始终用**单调坐标** x（位置从不取模）。只要车队纵向跨度 < period，
-        # 单调序就等于环上顺序；跨接缝的那一对由 get_leaders/get_follower 回绕处理。
-        # 若改用模位置排序，会在头车越过 L、尾车尚未越过的瞬间与尾车撞在同一模位置。
+        # AAD 1.2.0：环形下必须按**模位置**排序。
+        # 旧写法用单调坐标，前提是「车队纵向跨度 < period」；但本场景车队总长 ≈ 圈长
+        # （源车道 133×45≈5985 m、旁车道 75×80=6000 m），任何时刻都有车跨接缝，
+        # 于是「实际相邻、绝对坐标差 L」的车对被甩到数组两端，get_follower 直接漏车
+        # （实测 s183：车 232 在 48 后方 3.9 m，查询返回 None，MOBIL 据此批准换道，
+        #  3 s 后两车重叠 128 帧）。period=None 时保持原行为，保证非环形逐位不变。
         for l_id in range(self.n_lanes):
-            self.primary[l_id].sort(key=lambda idx: (-self.x[idx], idx))
+            self.primary[l_id].sort(key=lambda idx: (self._sort_key(idx), idx))
             self.pos_primary[l_id] = {idx: pos for pos, idx in enumerate(self.primary[l_id])}
-            self._neg_x_primary[l_id] = [-self.x[idx] for idx in self.primary[l_id]]
+            self._neg_x_primary[l_id] = [self._sort_key(idx) for idx in self.primary[l_id]]
 
             extras = effective_extra.get(l_id, ()) if effective_extra else ()
             if extras:
@@ -109,14 +112,34 @@ class LaneIndex:
                     if idx_int not in seen:
                         eff.append(idx_int)
                         seen.add(idx_int)
-                eff.sort(key=lambda idx: (-self.x[idx], idx))
+                eff.sort(key=lambda idx: (self._sort_key(idx), idx))
                 self.effective[l_id] = eff
                 self.pos_effective[l_id] = {idx: pos for pos, idx in enumerate(eff)}
-                self._neg_x_effective[l_id] = [-self.x[idx] for idx in eff]
+                self._neg_x_effective[l_id] = [self._sort_key(idx) for idx in eff]
             else:
                 self.effective[l_id] = self.primary[l_id]
                 self.pos_effective[l_id] = self.pos_primary[l_id]
                 self._neg_x_effective[l_id] = self._neg_x_primary[l_id]
+
+    def _sort_key(self, idx):
+        """环形下按模位置排序（AAD 1.2.0）；非环形返回 -x，保持逐位不变。"""
+        xv = float(self.x[idx])
+        if self.period is None:
+            return -xv
+        xm = xv % self.period
+        if xm >= self.period:      # 浮点边界：极小负偏移会算出恰好 P
+            xm = 0.0
+        return -xm
+
+    def _query_pos(self, veh_id):
+        """查询用的位置：环形取模，非环形原值。"""
+        xv = float(self.x[veh_id])
+        if self.period is None:
+            return xv
+        xm = xv % self.period
+        if xm >= self.period:
+            xm = 0.0
+        return xm
 
     def _get_list_and_pos(self, lane_id, use_effective=True):
         if use_effective:
@@ -147,7 +170,7 @@ class LaneIndex:
                 steps += 1
             return out
         # 跨车道查询：找严格在 veh_id 前方（x > x[veh_id]）的最近 n_a 辆车
-        xi = self.x[veh_id]
+        xi = self._query_pos(veh_id)
         idx = bisect_left(neg_xs, -xi)
         out = []
         n = len(order)
@@ -192,8 +215,13 @@ class LaneIndex:
                 p += 1
                 steps += 1
             return None
-        xi = self.x[veh_id]
+        xi = self._query_pos(veh_id)
         idx = bisect_left(neg_xs, -xi)
+        if idx >= len(order):
+            # 环形：模位置比本车道最小的还小，说明后车在数组另一端（跨接缝）
+            if self.period is None:
+                return None
+            idx = 0
         while idx < len(order):
             if order[idx] != veh_id:
                 return order[idx]
