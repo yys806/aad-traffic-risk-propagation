@@ -81,6 +81,9 @@ class ControllerHook:
                  a_floor=0.0, d_far=400.0, ctrl_mode="physics", k_prop=0.4,
                  lc_out=None,
                  tau_react=0.0,
+                 tau_comm=0.0,
+                 loss=0.0,
+                 comm_seed=0,
                  release_mode="tail", release_gap=50.0):
         self.fix_release = fix_release
         self.ctl = ctl
@@ -157,6 +160,14 @@ class ControllerHook:
         # 才允许换道（非紧急车载提示的人因反应，Green 2000：预期 0.7–0.75 s、
         # 非预期 1.25 s；AASHTO 有预警约 1.0 s）。默认 0 保证原行为逐位不变。
         self.tau_react = float(tau_react)
+        # AAD 1.4.0：通信退化两个标量。tau_comm 追加到送达时刻（端到端时延，
+        # 不含已在 WARM+DT 里的 1 帧基线）；loss 是逐车独立接收概率损失。
+        # 丢包必须用独立 RNG：与 HDM 的 ws/wv 感知噪声共用一个生成器会打乱
+        # 噪声序列，既破坏 loss=0 时的逐位一致，也会把丢包效应与轨迹漂移混在一起。
+        self.tau_comm = float(tau_comm)
+        self.loss = float(loss)
+        self.comm_rng = np.random.default_rng(int(comm_seed))
+        self.dropped_count = 0
         # 周期环绕：安全层内部用绝对位置算前车间距，跨接缝时会把前车算成身后 L 米，
         # 必须在传入前把前车位置折算到「本车前方最近的那个等价位置」。
         self.period = None if period is None else float(period)
@@ -232,9 +243,15 @@ class ControllerHook:
         # ---- 第二步：送达消息（必须在本帧状态更新之后）----
         if self.pending is not None:
             message, t_deliver = self.pending
-            if t >= t_deliver:
+            # AAD 1.4.0：送达时刻 + 端到端时延；浮点边界按 1e-12 容差判
+            if t >= t_deliver + self.tau_comm - 1e-12:
                 n_rx = 0
                 for vid in range(1, self.n_veh):
+                    # 逐车独立丢包（per-vehicle PRR = 1-loss）；loss=0 时完全不抽样，
+                    # 保证与基线逐位一致
+                    if self.loss > 0.0 and self.comm_rng.random() < self.loss:
+                        self.dropped_count += 1
+                        continue
                     if self.only_src_lane and int(lane[vid]) != int(lane[0]):
                         continue
                     if self.r_msg is not None:
