@@ -78,7 +78,8 @@ class ControllerHook:
     def __init__(self, ctl: C.ControllerV7, n_veh: int, fixed_vehicles=(0,), period=None, fix_release=True,
                  r_msg=None, only_src_lane=False, msg_mode="blanket",
                  obs_buffer=50.0, d_min=1.0, use_analytic=True, buf_mode="fixed",
-                 a_floor=0.0, d_far=400.0):
+                 a_floor=0.0, d_far=400.0, ctrl_mode="physics", k_prop=0.4,
+                 release_mode="tail", release_gap=50.0):
         self.fix_release = fix_release
         self.ctl = ctl
         # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
@@ -119,6 +120,13 @@ class ControllerHook:
         #   a_cmd = min(a_need, −a_floor)；a_floor=0 时行为与 0.8.0 完全一致
         self.a_floor = float(a_floor)
         self.d_far = float(d_far)
+        # r25 两种控制律与三种释放条件（Claude r25 Q4 vs Gemini r25 Q4）
+        assert ctrl_mode in ("physics", "prop"), ctrl_mode
+        assert release_mode in ("speed", "tail", "gap"), release_mode
+        self.ctrl_mode = ctrl_mode      # physics=物理制动公式 prop=比例控制 k(v_q−v)
+        self.k_prop = float(k_prop)
+        self.release_mode = release_mode
+        self.release_gap = float(release_gap)
         self.tail_dev_frames = 0       # 解析预测比观测多出 >50 m 的帧数（放行判据 1）
         self.clip3_frames = 0          # a_msg 被截到 −3 的帧数（放行判据 2）
         self.ctrl_frames = 0           # 受消息控制的帧数（作分母）
@@ -135,6 +143,7 @@ class ControllerHook:
         self.stale_ctrl_frames = 0     # 控制器用了未刷新 v_tgt 的帧数（修后必须为 0）
         self.release_v = []            # 每辆车被释放那一帧的速度
         self.q_dist = 0.0; self.q_time = 0.0   # Edie 队内空间平均速度的累加量
+        self.phase_log = []            # 逐帧阶段标签（r24 分段归因）：0=无控制 1=受控中 2=已释放 3=队内
         self._x_tail_hist = []        # [(t, x_tail_obs)]= 每次刷新时登记
         # 关换道时，事件只在一条车道上发生，旁车道车不可能被它影响；
         # 只发源车道属于物理因果约束，不是调参。
@@ -258,6 +267,10 @@ class ControllerHook:
         # ---- 第二步之二：追队尾模式，每帧重算目标速度（规格 0.7.9 N1+N3）----
         if self.msg_mode == "chase" and self.tail_x0 is not None and self.r_msg is not None:
             self._fresh.clear()   # r21 缺陷二探针：本帧刷新集合清空
+            # r21 缺陷二修复：chase 模式下 v_tgt 是本帧指令。先全部作废，本帧刷新到的车再写回；
+            # 已释放/队内/超范围/首帧一刀切遗留的车因 v_tgt is None 在 request_control 里走 HDM。
+            for _vid in range(1, self.n_veh):
+                self._state(_vid).v_tgt = None
             x_tail = self.tail_x0 + self.w_tail * (t - self.tail_t0)
             resend = (t - self._last_resend) >= self.msg_period
             if resend:
@@ -306,10 +319,23 @@ class ControllerHook:
                 if self.fix_release:
                     if vid in self.released:
                         continue
-                    if v_i <= self.v_queue_chase + 0.5:
-                        self.released.add(int(vid))
-                        self.release_v.append(float(v_i))   # r21 缺陷二探针：释放那一帧的速度
-                        continue
+                    # r24 修法（Claude r24 Q1/Q3）：释放判据从「速度到位」改为「已越过观测队尾」。
+                    # 原速度判据会让车在离队尾还有空隙时就被放开，HDM 看到空隙就加速、到队尾再急刹，
+                    # 形成「减速→释放→加速→急刹」的加速度变号（实测该段急刹强度是自然状态的 3.6 倍）。
+                    if self.x_tail_obs is not None:
+                        _am = (float(x[0]) - float(x[vid])) % self.period
+                        _at = (float(x[0]) - float(self.x_tail_obs)) % self.period
+                        # 三种释放条件（r25）
+                        if self.release_mode == "speed":
+                            _rel = (v_i <= self.v_queue_chase + 0.5)        # 旧行为（按速度）
+                        elif self.release_mode == "tail":
+                            _rel = (_am < _at)                              # 已越过队尾
+                        else:  # gap
+                            _rel = (d_tail <= self.release_gap)             # 距队尾 ≤ 阈值
+                        if _rel:
+                            self.released.add(int(vid))
+                            self.release_v.append(float(v_i))   # r21 缺陷二探针：释放那一帧的速度
+                            continue
                 # 修法 2：观测队列内部的车不再控制（避免 d_obs 回绕后 min 取到解析值）
                 if self.fix_release and self.x_tail_obs is not None:
                     ahead_me = (float(x[0]) - float(x[vid])) % self.period
@@ -336,8 +362,13 @@ class ControllerHook:
                     self.per_vehicle_rx.add(int(vid))
                     self.total_rx_unique.add(int(vid))
                 # 每帧重算所需减速度并覆盖 v_tgt
-                a_need = (self.v_queue_chase ** 2 - v_i ** 2) / (2.0 * max(d_tail - 6.5, 1.0))
-                a_need = max(-3.0, min(0.0, a_need))
+                if self.ctrl_mode == "prop":
+                    # 比例控制（Claude r25 Q4）：只在比队速快时减速，接近目标时自然软着陆，不会撞 −3 上限
+                    a_need = -self.k_prop * max(v_i - self.v_queue_chase, 0.0)
+                    a_need = max(-1.5, min(0.0, a_need))
+                else:
+                    a_need = (self.v_queue_chase ** 2 - v_i ** 2) / (2.0 * max(d_tail - 6.5, 1.0))
+                    a_need = max(-3.0, min(0.0, a_need))
                 # 0.8.1 远场减速下限（方案乙）：远场至少保持 a_floor 的减速度
                 if self.a_floor > 0.0 and d_tail <= self.d_far and v_i > self.v_queue_chase:
                     a_need = min(a_need, -self.a_floor)
@@ -430,6 +461,21 @@ class ControllerHook:
         self.u_cmd_hist.append(u_cmd_row)
         self.a_msg_hist.append(a_msg_row)
         self.a_hdm_hist.append(a_hdm_row)
+        # r24 分段归因：记录本帧每车阶段标签（0=无控制 1=受控中 2=已释放 3=队内）
+        _ph = np.zeros(self.n_veh, dtype=np.int8)
+        if self.msg_mode == "chase" and self.period is not None:
+            _x0 = float(x[0])
+            for _v in range(1, self.n_veh):
+                if _v in self._fresh:
+                    _ph[_v] = 1
+                elif _v in self.released:
+                    _ph[_v] = 2
+                elif self.x_tail_obs is not None:
+                    _am = (_x0 - float(x[_v])) % self.period
+                    _at = (_x0 - float(self.x_tail_obs)) % self.period
+                    if _am >= _at:
+                        _ph[_v] = 3
+        self.phase_log.append(_ph)
         return a_exec
 
 
