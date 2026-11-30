@@ -505,6 +505,11 @@ def run(
     enable_lane_change=False,
     mobil_params=None,
     mobil_dry_run=False,
+    lc_trigger=None,
+    lc_gap_min=25.0,
+    lc_ttc_min=4.0,
+    b_safe_lc=1.5,
+    lc_skip_mobil=False,
     fixed_vehicles=(0,),
     v0_init=None,
     acc_hook=None,
@@ -664,8 +669,58 @@ def run(
         )
         lane_index = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_start, period=period)
 
+        # 1.5) 消息触发的一次性安全换道（r26 换场景：信息改变车道选择，不下发减速）
+        if lc_trigger and enable_lane_change and n_lanes > 1:
+            for _vid in list(lc_trigger.keys()):
+                if t < lc_trigger[_vid] or bool(lc_active[_vid]):
+                    continue
+                _cur = int(lane[_vid])
+                if _cur == 0:          # 只允许源车道（0 号）的车换出
+                    _tgt = 1
+                    _pos = float(x[_vid])
+                    _v_me = float(v[_vid])
+                    _ok = True
+                    for _j in range(N):
+                        if _j == _vid or int(lane[_j]) != _tgt:
+                            continue
+                        if period:
+                            _rel = (float(x[_j]) - _pos + period / 2.0) % period - period / 2.0
+                        else:
+                            _rel = float(x[_j]) - _pos
+                        # 距离间隙（前后都要够）
+                        if abs(_rel) < lc_gap_min:
+                            _ok = False
+                            break
+                        # MOBIL 式安全判据：只约束「后车追上来的时间」。
+                        # 注意：不能用「速度差 ≤ 常数」——相邻车道是自由流（20+ m/s），
+                        # 与源车道低速车的速度差必然很大，那样会把所有换道全部拒绝
+                        # （实测 22 辆车 0 换道）。真正要约束的是 TTC。
+                        if _rel < 0:
+                            _closing = float(v[_j]) - _v_me
+                            if _closing > 0 and (-_rel) / _closing < lc_ttc_min:
+                                _ok = False
+                                break
+                    if _ok:
+                        lc_active[_vid] = True
+                        lc_from[_vid] = _cur
+                        lc_to[_vid] = _tgt
+                        lc_t_start[_vid] = t
+                        lc_intruded[_vid] = False
+                        last_lc_start[_vid] = t
+                        lc_event_idx[_vid] = len(lc_events)
+                        lc_events.append(
+                            dict(
+                                veh_id=int(_vid), from_lane=_cur, to_lane=_tgt,
+                                t_start=float(t), t_end=None,
+                                x_start=_pos, x_end=None,
+                                gain_self=0.0, gain_other=0.0, incentive=0.0,
+                                a_new_follower=0.0,
+                            )
+                        )
+                        del lc_trigger[_vid]   # 一辈子只换一次
+
         # 2) MOBIL 换道决策
-        if enable_lane_change and n_lanes > 1:
+        if enable_lane_change and n_lanes > 1 and not lc_skip_mobil:
             decs = decide_step_lane_changes(
                 t=t,
                 x=x,

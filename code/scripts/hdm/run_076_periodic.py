@@ -29,22 +29,25 @@ RAMP = 6.0
 V_TARGET_EVENT = 3.0
 
 
-def build_initial(n_per_lane, hw, L, n_lanes, seed):
-    """三车道均匀初始化：每道 n_per_lane 辆，等间距铺满环路。
+def build_initial(ns, L, n_lanes, seed):
+    """分车道初始化：ns 为每车道车辆数列表，各道按自身车头距等间距铺满环路。
 
-    车道内按 hw 间距排列，起点错开使三道的空隙位置不同（避免完全对称）。
+    支持「源车道密、旁车道疏」：源车道出事才有可换出的空间，否则换道只是在
+    两条堵车道之间搬家（实测三条同密度时换道成功率恒为 0）。
     """
     rng = np.random.default_rng(seed)
-    n = n_per_lane * n_lanes
-    x = np.zeros(n)
-    lane = np.zeros(n, dtype=int)
-    pitch = L / n_per_lane
+    total = int(sum(ns))
+    x = np.zeros(total)
+    lane = np.zeros(total, dtype=int)
+    k = 0
     for li in range(n_lanes):
+        m = int(ns[li])
+        pitch = L / m
         off = (li * pitch / n_lanes) % pitch
-        for j in range(n_per_lane):
-            i = li * n_per_lane + j
-            x[i] = off + j * pitch
-            lane[i] = li
+        for j in range(m):
+            x[k] = off + j * pitch
+            lane[k] = li
+            k += 1
     return x, lane
 
 
@@ -88,17 +91,19 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
     msg_mode="gradient" = 11b 距离渐变（协议锁 v1.4 §3.2）
     """
     src, opn = arm[0] == "1", arm[1] == "1"
-    # 每车道车数由**车头距**决定：pitch = L / n_per_lane 必须等于 hw
-    n_per_lane = int(round(L / hw))
-    N = n_per_lane * n_lanes
-    x_init, lane_init = build_initial(n_per_lane, hw, L, n_lanes, seed)
+    # 分车道密度：源车道按 hw（密，出事才堵得住），旁车道按 hw_side（疏，才有换出的空间）
+    _hw_side = float(hw_side) if hw_side else float(hw)
+    ns = [int(round(L / float(hw)))] + [int(round(L / _hw_side))] * (n_lanes - 1)
+    n_per_lane = ns[0]
+    N = int(sum(ns))
+    x_init, lane_init = build_initial(ns, L, n_lanes, seed)
 
     # 🔴 初态必须严格落在一圈内：位置超过 L 会让「单调序 = 环上序」这个前提失效，
     # 车辆实际跨了两圈，环形前车逻辑会错乱（实测表现为假净距 −5867 / 真追尾 12044）。
@@ -107,17 +112,20 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     shift = (L * 0.65 - x_init[0]) % L
     x_init = (x_init + shift) % L
 
-    # 自检：同车道沿环一圈的相邻间距必须全部等于 pitch（否则密度口径已经错了）
-    _pitch = L / n_per_lane
+    # 自检：各车道沿环一圈的相邻间距必须全部等于该道自身的 pitch
     for li in range(n_lanes):
         xs = np.sort(x_init[lane_init == li])
         gaps = np.diff(np.concatenate([xs, [xs[0] + L]]))
-        if not np.allclose(gaps, _pitch, atol=1e-6):
-            raise AssertionError(f"初态间距不等于 pitch={_pitch:.3f}：{gaps[:5]}")
+        _pitch_i = L / ns[li]
+        if not np.allclose(gaps, _pitch_i, atol=1e-6):
+            raise AssertionError(f"车道{li} 初态间距不等于 pitch={_pitch_i:.3f}：{gaps[:5]}")
 
     hook = None
     acc_hook = None
     msg_record = None
+    # r26 换场景：消息触发的一次性换道触发表。消息层写入（收到消息的车），
+    # 内核读取并在成功换道后自删，保证一辆车一辈子只换一次。
+    lc_trigger = {}
     if controller:
         ctl = C.ControllerV7(
             eligible_vehicles=range(1, N),
@@ -134,7 +142,8 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
             ),
         )
         hook = ControllerHook(ctl, N, fixed_vehicles=(0,), period=L, r_msg=R_MSG,
-                              only_src_lane=True, msg_mode=msg_mode, fix_release=fix_release, **(hook_kw or {}))
+                              only_src_lane=True, msg_mode=msg_mode, fix_release=fix_release,
+                              lc_out=lc_trigger, **(hook_kw or {}))
 
         def acc_hook(**kw):
             # 源事件确立时刻记录源车状态；有消息臂在此时投递
@@ -143,7 +152,8 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
                 msg_record = dict(x_src=float(kw["x"][0]), v_src=float(kw["v"][0]))
                 kind = ("RISK" if src else "PLACEBO") if opn else None
                 if kind is not None:
-                    msg = build_message(kind, WARM, msg_record["x_src"], msg_record["v_src"])
+                    msg = build_message(kind, WARM, msg_record["x_src"] + float(msg_x_offset),
+                                        msg_record["v_src"])
                     hook.pending = (msg, WARM + DT)   # τ_msg = 1 帧（理想通信）
             return hook(**kw)
 
@@ -169,6 +179,9 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         L_period=L,
         head_hold=hold,
         acc_hook=acc_hook,
+        lc_trigger=lc_trigger,
+        lc_skip_mobil=(bool(lc_skip_mobil) if lc_skip_mobil is not None
+                       else msg_mode == "lanechange"),
     )
     if hook is not None:
         res["_hook"] = hook          # 供实现检查读取计数，不参与任何数值计算

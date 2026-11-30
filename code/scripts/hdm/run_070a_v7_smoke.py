@@ -79,6 +79,7 @@ class ControllerHook:
                  r_msg=None, only_src_lane=False, msg_mode="blanket",
                  obs_buffer=50.0, d_min=1.0, use_analytic=True, buf_mode="fixed",
                  a_floor=0.0, d_far=400.0, ctrl_mode="physics", k_prop=0.4,
+                 lc_out=None,
                  release_mode="tail", release_gap=50.0):
         self.fix_release = fix_release
         self.ctl = ctl
@@ -89,7 +90,7 @@ class ControllerHook:
         #   "blanket"  = 11a 一刀切，全部接收车降到 config.factor 倍（旧行为）
         #   "gradient" = 11b 距离渐变，v_tgt,i = v_src + (v_i - v_src) * d_i / R_MSG
         #                最近的车目标≈源车速度，边界上的车基本不降速 → 不产生速度台阶
-        assert msg_mode in ("blanket", "gradient", "chase"), msg_mode
+        assert msg_mode in ("blanket", "gradient", "chase", "lanechange"), msg_mode
         self.msg_mode = msg_mode
         # "chase" 模式（规格 0.7.9）：每 1 s 重发，发给 0<d<=r_msg 且尚未激活的车，
         # 减速按「到预测队尾的距离」每帧重算。
@@ -148,6 +149,9 @@ class ControllerHook:
         # 关换道时，事件只在一条车道上发生，旁车道车不可能被它影响；
         # 只发源车道属于物理因果约束，不是调参。
         self.only_src_lane = bool(only_src_lane)
+        # r26 换场景：消息触发的一次性换道通道。外部传入 dict，收到消息的源车道车
+        # 在此登记「允许换道的最早时刻」，内核执行后自行删除（一辈子只换一次）。
+        self.lc_out = lc_out
         # 周期环绕：安全层内部用绝对位置算前车间距，跨接缝时会把前车算成身后 L 米，
         # 必须在传入前把前车位置折算到「本车前方最近的那个等价位置」。
         self.period = None if period is None else float(period)
@@ -253,8 +257,13 @@ class ControllerHook:
                             T_h = float(self.ctl.config.T_horizon)
                             v_tgt = v_i + T_h * a_need
                             f_eff = min(1.0, max(0.0, v_tgt / v_i))
-                    self.ctl.adopt_message(message, vid, t_adopt=float(t), factor_eff=f_eff)
+                    # r26 lanechange 模式：消息只授予换道许可，绝不改为减速指令
+                    if self.msg_mode != "lanechange":
+                        self.ctl.adopt_message(message, vid, t_adopt=float(t), factor_eff=f_eff)
                     self.per_vehicle_rx.add(int(vid))
+                    # r26：收到消息即获得一次换道许可（内核负责间隙检查与只换一次）
+                    if self.lc_out is not None:
+                        self.lc_out.setdefault(int(vid), float(t))
                     n_rx += 1
                 self.last_rx_count = n_rx
                 self.pending = None
