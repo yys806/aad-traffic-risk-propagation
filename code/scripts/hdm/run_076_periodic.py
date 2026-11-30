@@ -215,7 +215,10 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         hold=hold, elapsed_s=round(elapsed, 1),
         min_gap=float(np.nanmin(mg)) if np.isfinite(mg).any() else None,
         max_drac=float(np.nanmax(drac)) if np.isfinite(drac).any() else None,
-        contact_frames=res.get("contact_frames"),
+        # AAD 1.5.0：主口径改用独立二维接触检测（safety.contact_obs）；
+        # 旧的车道索引口径保留为 legacy 字段供对照（它有系统性假阳性）。
+        contact_frames=(res.get("safety") or {}).get("contact_obs", res.get("contact_frames")),
+        contact_frames_legacy_1d=res.get("contact_frames"),
         infeasible=res["hook"].infeasible_steps if "hook" in res else None,
         safety_override_steps=(hook.override_steps if hook is not None else None),
         safety_override_max_delta=(round(hook.override_max_delta, 3) if hook is not None else None),

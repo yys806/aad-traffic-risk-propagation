@@ -370,6 +370,48 @@ def _periodic_gap(dx, period):
     return (dx % period) - P.L
 
 
+def count_2d_contacts(x, y, veh_len=P.L, veh_width=1.8, period=None):
+    """全车对二维环形包围盒接触检测（AAD 1.5.0，Gemini r33 指定）。
+
+    独立于 lane_index：不按车道分组、不跳过换道车、不漏跨接缝、不漏双向并入。
+    判据：环形纵向中心距 <= 车长 且 |Δy| < 车宽。返回「有接触的车对数」。
+
+    背景（INDEX §35）：旧口径按车道索引取前车、只用纵向间距判接触，换道过渡期内
+    两车横向还差一两米就被记成碰撞；5 km 车队铺满一圈时还会因未取模而爆出海量假值。
+    """
+    n = len(x)
+    if n < 2:
+        return 0
+    xv = np.asarray(x, dtype=float)
+    yv = np.asarray(y, dtype=float)
+    if period is None:
+        order = np.argsort(xv)
+        xs, ys = xv[order], yv[order]
+        cnt = 0
+        for i in range(n - 1):
+            for j in range(i + 1, n):
+                if xs[j] - xs[i] > veh_len:
+                    break
+                if abs(ys[j] - ys[i]) < veh_width:
+                    cnt += 1
+        return cnt
+    xm = xv % period
+    order = np.argsort(xm)
+    xs, ys = xm[order], yv[order]
+    # 展开两圈后只数 i<j，保证每对只数一次、且跨 0/period 接缝的车对不被漏
+    xs2 = np.concatenate([xs, xs + period])
+    ys2 = np.concatenate([ys, ys])
+    cnt = 0
+    for i in range(n):
+        for j in range(i + 1, 2 * n):
+            dx = xs2[j] - xs2[i]
+            if dx > veh_len:
+                break
+            if abs(ys2[j] - ys2[i]) < veh_width:
+                cnt += 1
+    return cnt
+
+
 def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
     """计算单帧各车 DRAC、TTC、最小净距及主导前车 ID。
 
@@ -1013,17 +1055,11 @@ def run(
             x_prev = x.copy()
             v_prev = v.copy()
 
-        n_contact = 0
-        for l_id in range(n_lanes):
-            order = lane_index_end.effective[l_id]
-            if len(order) >= 2:
-                xs_l = x[order]
-                gaps_l = xs_l[:-1] - xs_l[1:] - P.L
-                # 接触必须同时满足「纵向重叠」与「横向重叠」：换道过渡期的车
-                # 横向只挪出 0.5 m 就进入 effective 索引，若只按纵向判定会产生
-                # 大量假碰撞（两车横向还差两三米，实际并未接触）。
-                dy_l = np.abs(y[order][:-1] - y[order][1:])
-                n_contact += int(np.sum((gaps_l <= 0.0) & (dy_l < veh_width)))
+        # AAD 1.5.0：改用独立的全车对二维环形包围盒检测（Gemini r33 指定）。
+        # 旧写法按 lane_index.effective 取相邻车、用未取模的 x 算间距：车队铺满
+        # 一圈时会爆出数千帧假接触（实测 s202 contact_obs=8404），且按车道分组
+        # 会漏掉「两侧同时并入同一车道」的碰撞（s202 的 258/196）。
+        n_contact = count_2d_contacts(x, y, P.L, veh_width, period)
         if n_contact:
             if k < steps_warm:
                 safety["contact_warm"] += n_contact
