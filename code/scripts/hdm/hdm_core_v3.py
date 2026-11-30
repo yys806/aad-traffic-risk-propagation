@@ -509,6 +509,7 @@ def run(
     lc_gap_min=25.0,
     lc_ttc_min=4.0,
     b_safe_lc=1.5,
+    lc_auto=False,
     lc_skip_mobil=False,
     fixed_vehicles=(0,),
     v0_init=None,
@@ -597,6 +598,7 @@ def run(
     lc_from = np.full(N, -1, dtype=int)
     lc_to = np.full(N, -1, dtype=int)
     lc_t_start = np.full(N, -np.inf, dtype=float)
+    lc_done = set()   # 已换过道的车（lc_auto 模式下不再提名，保证一辈子只换一次）
     lc_intruded = np.zeros(N, dtype=bool)
     lc_event_idx = np.full(N, -1, dtype=int)
     cooldown_until = np.full(N, -np.inf, dtype=float)
@@ -669,55 +671,72 @@ def run(
         )
         lane_index = build_lane_index(x, lane, n_lanes=n_lanes, effective_extra=extras_start, period=period)
 
-        # 1.5) 消息触发的一次性安全换道（r26 换场景：信息改变车道选择，不下发减速）
+        # 1.4) 简化自主换道：每个整秒提名尚未换过道的车（内核在 1.5 做真实间隙判定）
+        if lc_auto and enable_lane_change and n_lanes > 1:
+            if abs((t % 1.0)) < dt / 2 and t >= warm:
+                if lc_trigger is None:
+                    lc_trigger = {}
+                for _i in range(1, N):
+                    if _i not in lc_done:          # 一辈子只换一次，换过的不再提名
+                        lc_trigger.setdefault(_i, t)
+
+        # 1.5) 换道触发（两条来源共用：AAD 消息许可 + 简化的自主换道）
         if lc_trigger and enable_lane_change and n_lanes > 1:
             for _vid in list(lc_trigger.keys()):
                 if t < lc_trigger[_vid] or bool(lc_active[_vid]):
                     continue
                 _cur = int(lane[_vid])
-                if _cur == 0:          # 只允许源车道（0 号）的车换出
-                    _tgt = 1
-                    _pos = float(x[_vid])
-                    _v_me = float(v[_vid])
+                _pos = float(x[_vid])
+                _v_me = float(v[_vid])
+                # 候选目标车道：相邻两条（不再限定只从 0 号换出）
+                for _tgt in (_cur - 1, _cur + 1):
+                    if _tgt < 0 or _tgt >= n_lanes:
+                        continue
                     _ok = True
                     for _j in range(N):
-                        if _j == _vid or int(lane[_j]) != _tgt:
+                        if _j == _vid:
+                            continue
+                        # 换道过渡中的车按其目标车道计入（否则会「隐身」，
+                        # 导致目标车道看起来没车——实测净距 −4.98 m 仍放行）
+                        if bool(lc_active[_j]):
+                            _jl = int(lc_to[_j]) if int(lc_to[_j]) >= 0 else int(lane[_j])
+                        else:
+                            _jl = int(lane[_j])
+                        if _jl != _tgt:
                             continue
                         if period:
                             _rel = (float(x[_j]) - _pos + period / 2.0) % period - period / 2.0
                         else:
                             _rel = float(x[_j]) - _pos
-                        # 距离间隙（前后都要够）
                         if abs(_rel) < lc_gap_min:
                             _ok = False
                             break
-                        # MOBIL 式安全判据：只约束「后车追上来的时间」。
-                        # 注意：不能用「速度差 ≤ 常数」——相邻车道是自由流（20+ m/s），
-                        # 与源车道低速车的速度差必然很大，那样会把所有换道全部拒绝
-                        # （实测 22 辆车 0 换道）。真正要约束的是 TTC。
                         if _rel < 0:
                             _closing = float(v[_j]) - _v_me
                             if _closing > 0 and (-_rel) / _closing < lc_ttc_min:
                                 _ok = False
                                 break
-                    if _ok:
-                        lc_active[_vid] = True
-                        lc_from[_vid] = _cur
-                        lc_to[_vid] = _tgt
-                        lc_t_start[_vid] = t
-                        lc_intruded[_vid] = False
-                        last_lc_start[_vid] = t
-                        lc_event_idx[_vid] = len(lc_events)
-                        lc_events.append(
-                            dict(
-                                veh_id=int(_vid), from_lane=_cur, to_lane=_tgt,
-                                t_start=float(t), t_end=None,
-                                x_start=_pos, x_end=None,
-                                gain_self=0.0, gain_other=0.0, incentive=0.0,
-                                a_new_follower=0.0,
-                            )
+                    if not _ok:
+                        continue
+                    lc_active[_vid] = True
+                    lc_from[_vid] = _cur
+                    lc_to[_vid] = _tgt
+                    lc_t_start[_vid] = t
+                    lc_intruded[_vid] = False
+                    last_lc_start[_vid] = t
+                    lc_event_idx[_vid] = len(lc_events)
+                    lc_events.append(
+                        dict(
+                            veh_id=int(_vid), from_lane=_cur, to_lane=_tgt,
+                            t_start=float(t), t_end=None,
+                            x_start=_pos, x_end=None,
+                            gain_self=0.0, gain_other=0.0, incentive=0.0,
+                            a_new_follower=0.0,
                         )
-                        del lc_trigger[_vid]   # 一辈子只换一次
+                    )
+                    del lc_trigger[_vid]   # 一辈子只换一次
+                    lc_done.add(int(_vid))
+                    break
 
         # 2) MOBIL 换道决策
         if enable_lane_change and n_lanes > 1 and not lc_skip_mobil:
@@ -972,7 +991,11 @@ def run(
             if len(order) >= 2:
                 xs_l = x[order]
                 gaps_l = xs_l[:-1] - xs_l[1:] - P.L
-                n_contact += int(np.sum(gaps_l <= 0.0))
+                # 接触必须同时满足「纵向重叠」与「横向重叠」：换道过渡期的车
+                # 横向只挪出 0.5 m 就进入 effective 索引，若只按纵向判定会产生
+                # 大量假碰撞（两车横向还差两三米，实际并未接触）。
+                dy_l = np.abs(y[order][:-1] - y[order][1:])
+                n_contact += int(np.sum((gaps_l <= 0.0) & (dy_l < veh_width)))
         if n_contact:
             if k < steps_warm:
                 safety["contact_warm"] += n_contact

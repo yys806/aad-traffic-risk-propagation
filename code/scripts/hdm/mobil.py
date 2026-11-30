@@ -91,7 +91,7 @@ def evaluate_candidate_lane(
     lane_index,
     params: MobilParams = MobilParams(),
     v0_arr: Optional[np.ndarray] = None,
-    use_effective: bool = True,
+    use_effective: bool = False,
     period: Optional[float] = None,
 ) -> MobilDecision:
     """对单辆车 veh_id 从 from_lane 换入相邻车道 to_lane 进行 MOBIL 评估。"""
@@ -274,7 +274,10 @@ def decide_vehicle_lane_change(
             lane_index=lane_index,
             params=params,
             v0_arr=v0_arr,
-            use_effective=True,
+            # 物理安全检查必须用真实坐标：effective 坐标会把换道过渡期的车
+            # 挪到偏移位置，导致准入看不到真实后车（实测放到净距 −4.1 m、
+            # TTC −1.5 s 的车通过检查）。
+            use_effective=False,
             period=period,
         )
         if dec.approved:

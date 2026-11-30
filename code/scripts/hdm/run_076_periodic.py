@@ -91,7 +91,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -180,8 +180,9 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         head_hold=hold,
         acc_hook=acc_hook,
         lc_trigger=lc_trigger,
+        lc_auto=bool(auto_lc),
         lc_skip_mobil=(bool(lc_skip_mobil) if lc_skip_mobil is not None
-                       else msg_mode == "lanechange"),
+                       else (msg_mode == "lanechange" or bool(auto_lc))),
         mobil_params=mobil_params,
     )
     if hook is not None:
