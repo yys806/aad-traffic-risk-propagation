@@ -346,6 +346,36 @@ def decide_step_lane_changes(
             period=period,
         )
         if dec is not None and dec.approved:
+            # AAD 1.6.0：并发占位硬冲突校验（Gemini r41 方案）。
+            # evaluate_candidate_lane 用 use_effective=False 只查 primary 列表，
+            # 看不到本帧已由 lc_trigger 批准的车（它们仍在原车道位置）、也看不到
+            # 本帧 MOBIL 先前批准的车（planned_extra 只进了 effective 视图）。
+            # s202 即 0 道与 2 道两车同帧分别经两条路径并入 1 道、侧碰 4 帧。
+            # 这里不改任何查询语义、不动激励与 b_safe，只对目标车道的占位车
+            # 做环形距离与 TTC 硬校验；占位集合为空时循环零次执行，逐位等价。
+            if not dry_run:
+                _blocked = False
+                for _j in planned_extra[dec.to_lane]:
+                    _rel = float(x[_j]) - float(x[veh_id])
+                    if period:
+                        _rel = (_rel + period / 2.0) % period - period / 2.0
+                    if abs(_rel) < params.min_gap_safe:
+                        _blocked = True
+                        break
+                    if _rel < 0:
+                        _closing = float(v[_j]) - float(v[veh_id])
+                        if _closing > 0 and (-_rel) / _closing < params.ttc_min_lc:
+                            _blocked = True
+                            break
+                    elif _rel > 0:
+                        # 前向分支（GPT r43 指出的漏检）：占位车在前方、本车更快时，
+                        # 上面只查「占位车追我」会漏掉「我追占位车」这一类同帧冲突。
+                        _closing = float(v[veh_id]) - float(v[_j])
+                        if _closing > 0 and _rel / _closing < params.ttc_min_lc:
+                            _blocked = True
+                            break
+                if _blocked:
+                    continue
             decisions.append(dec)
             if not dry_run:
                 planned_extra[dec.to_lane].append(veh_id)

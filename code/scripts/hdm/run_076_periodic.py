@@ -51,11 +51,13 @@ def build_initial(ns, L, n_lanes, seed):
     return x, lane
 
 
-def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="fixed", down=0.0):
+def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="fixed", down=0.0, near_skip=0.0):
     """目标区内 EDI（主结局）与区内车·秒。
 
     目标区 = 源车上游 zone_len 米（按行驶方向），环形下用「源车到该车的后退距离」判定：
-        d = (x_src - x) mod L，0 < d <= zone_len 即在区内（d = 0 是源车本身）。
+        d = (x_src - x) mod L，near_skip < d <= zone_len 即在区内（d = 0 是源车本身）。
+    near_skip（AAD 2.2.0）：跳过紧贴源车的近场带，用于把「源车直接引发的局域激波」
+    与「远场非局域作用」解耦。默认 0 保持旧口径逐位不变。
     EDI = dt * Σ_v Σ_t min(max(DRAC - drac_th, 0), cap)，只统计区内、净距 > 0 的帧。
     """
     hx = np.asarray(res["hist_x"], dtype=float)
@@ -66,6 +68,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     car_s = 0.0
     zone_frames = 0
     all_frames = 0
+    _lo = max(float(near_skip), 1e-9)
     for k in range(max(k0, 1), n_step):
         xs = hx[k, 1:]
         # mode="tracking"：窗口锚在**源车当前位置**（源车坐标系上游 zone_len）
@@ -73,7 +76,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
         anchor = float(hx[k, 0]) if mode == "tracking" else x_src
         d = (anchor - xs) % L
         # 区段 = 锚点上游 zone_len，可再向下游延伸 down 米（覆盖源车前进的距离）
-        in_zone = ((d > 1e-9) & (d <= zone_len)) if down <= 0 else ((d <= zone_len) | (d >= L - down))
+        in_zone = ((d > _lo) & (d <= zone_len)) if down <= 0 else ((d <= zone_len) | (d >= L - down))
         zone_frames += int(in_zone.sum())
         all_frames += len(xs)
         if not in_zone.any():
@@ -91,7 +94,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -128,7 +131,11 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     lc_trigger = {}
     if controller:
         ctl = C.ControllerV7(
-            eligible_vehicles=range(1, N),
+            eligible_vehicles=(range(1, N) if penetration >= 1.0 else
+                               sorted(np.random.default_rng(100000 + seed).choice(
+                                   np.arange(1, N),
+                                   size=max(1, int(round((N - 1) * penetration))),
+                                   replace=False))),
             config=C.ControllerConfig(
                 factor=0.70, dt=DT, tau_act=0.2, T_act=0.3,
                 a_min=-9.0, a_max=1.0, delta_a=0.05,
@@ -206,6 +213,14 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     )
     # 1.5 km 口径车·秒（P003：此前只输出 1 km 的 zone_car_seconds，配给 1.5 km 分子会错位）
     zone_car_seconds_fixed_anchor = zone_s_fix
+    # AAD 2.2.0（Gemini r45）：远场目标区 = 源车上游 [400, 1500] m，剔除近场局域激波带。
+    # 主指标改用它；[0, 1500] 全上游口径保留作补充对照。
+    edi_far, edi_far_norm, zone_s_far, _, _ = zone_edi(
+        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", near_skip=400.0
+    )
+    edi_near, edi_near_norm, zone_s_near, _, _ = zone_edi(
+        res, x_src, L, zone_len=400.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
+    )
     edi_buf, edi_buf_norm, zone_s_buf, _, _ = zone_edi(
         res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", down=400.0
     )
@@ -235,6 +250,13 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         edi_fixed_anchor=round(edi_fix, 4),
         edi_norm_fixed_anchor=round(edi_fix_norm, 6),
         zone_car_seconds_fixed_anchor=round(zone_s_fix, 1),
+        # AAD 2.2.0：远场主指标（[400,1500] m）与近场对照（[0,400] m）
+        edi_far=round(edi_far, 4),
+        edi_far_norm=round(edi_far_norm, 6),
+        zone_car_seconds_far=round(zone_s_far, 1),
+        edi_near=round(edi_near, 4),
+        edi_near_norm=round(edi_near_norm, 6),
+        zone_car_seconds_near=round(zone_s_near, 1),
         edi_fixed_buffer=round(edi_buf, 4),
         edi_norm_fixed_buffer=round(edi_buf_norm, 6),
         zone_car_seconds_buffer=round(zone_s_buf, 1),
