@@ -247,6 +247,11 @@ class ControllerHook:
             if t >= t_deliver + self.tau_comm - 1e-12:
                 n_rx = 0
                 for vid in range(1, self.n_veh):
+                    # 渗透率门控（AAD 2.5.0）：只有装了终端的车才可能收到消息。
+                    # 默认 eligible 为全体时该分支恒不触发，与旧行为逐位一致。
+                    _elig = getattr(getattr(self, "ctl", None), "eligible_vehicles", None)
+                    if _elig is not None and len(_elig) < self.n_veh - 1 and vid not in _elig:
+                        continue
                     # 逐车独立丢包（per-vehicle PRR = 1-loss）；loss=0 时完全不抽样，
                     # 保证与基线逐位一致
                     if self.loss > 0.0 and self.comm_rng.random() < self.loss:
