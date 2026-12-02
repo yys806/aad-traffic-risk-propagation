@@ -578,6 +578,8 @@ def run(
     lc_trigger=None,
     lc_gap_min=25.0,
     lc_ttc_min=4.0,
+    lc_rate_window=0.0,          # 限流窗口（秒）；0 表示不限
+    lc_rate_max=0,               # 窗口内最多批准数；0 表示不限
     b_safe_lc=1.5,
     lc_auto=False,
     lc_skip_mobil=False,
@@ -598,6 +600,8 @@ def run(
     - mobil_dry_run=True（第 2 步验证模式）：运行 MOBIL 决策并写入 lc_dry_run_log，但不执行换道。
     """
     rng = np.random.default_rng(seed)
+    _lc_approved_times = []      # 2.4.5 限流：窗口内已批准时刻
+    lc_rate_blocked = 0          # 2.4.5 限流：被拦下的批准次数
     dt = float(P.dt if dt is None else dt)
     # 周期环绕：车辆位置保持单调递增（不取模，避免历史插值跨圈断裂），
     # 只有「排序」与「间距」按模长计算。periodic=False 时全流程与旧版逐位相同。
@@ -752,6 +756,9 @@ def run(
 
         # 1.5) 换道触发（两条来源共用：AAD 消息许可 + 简化的自主换道）
         if lc_trigger and enable_lane_change and n_lanes > 1:
+            # 2.4.5 限流：滚动窗口内已批准数达到上限则本帧不再批准（记录被拦次数）
+            if lc_rate_max and lc_rate_max > 0:
+                _lc_approved_times = [tt for tt in _lc_approved_times if tt > t - lc_rate_window]
             for _vid in list(lc_trigger.keys()):
                 if t < lc_trigger[_vid] or bool(lc_active[_vid]):
                     continue
@@ -788,6 +795,11 @@ def run(
                                 break
                     if not _ok:
                         continue
+                    if lc_rate_max and lc_rate_max > 0 and len(_lc_approved_times) >= lc_rate_max:
+                        lc_rate_blocked += 1
+                        continue
+                    if lc_rate_max and lc_rate_max > 0:
+                        _lc_approved_times.append(t)
                     lc_active[_vid] = True
                     lc_from[_vid] = _cur
                     lc_to[_vid] = _tgt
@@ -1089,6 +1101,8 @@ def run(
         hist_lc_active=hist_lc_active if record else None,
         hist_leader=hist_leader if (record or drac_log) else None,
         lc_events=lc_events,
+        lc_rate_blocked=lc_rate_blocked,
+        lc_trigger_pending=len(lc_trigger) if lc_trigger else 0,
         lc_dry_run_log=lc_dry_run_log,
         pet_events=pet_events,
         dt=dt,
