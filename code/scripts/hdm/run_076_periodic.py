@@ -203,6 +203,30 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     )
     if hook is not None:
         res["_hook"] = hook          # 供实现检查读取计数，不参与任何数值计算
+        # AAD S1（2026-12-06）：把「消息采纳」与「换道事件」串成可追溯链。
+        # 只做关联与统计，不改任何轨迹。
+        _adopt = getattr(hook, "adoption_log", None) or []
+        if _adopt:
+            _by_vid = {e["veh_id"]: e for e in _adopt}
+            for _ev in (res.get("lc_events") or []):
+                _a = _by_vid.get(int(_ev.get("veh_id", -1)))
+                if _a is None:
+                    continue
+                _ev["msg_t_recv"] = _a["t_recv"]
+                _ev["msg_x_src"] = _a["x_src"]
+                _ev["msg_d_up"] = _a["d_up"]
+                _ev["msg_t_allow"] = _a["t_allow"]
+                _ev["msg_event_id"] = _a["event_id"]
+                _ev["lc_delay_after_allow"] = float(_ev["t_start"]) - _a["t_allow"]
+            _n_ev = len(res.get("lc_events") or [])
+            res["adoption_log"] = _adopt
+            res["adoption_summary"] = dict(
+                n_rx=len(_adopt),
+                n_adopted=sum(1 for e in _adopt if e["reject_code"] is None),
+                n_rejected=sum(1 for e in _adopt if e["reject_code"] is not None),
+                n_lc_total=_n_ev,
+                n_lc_from_msg=sum(1 for e in (res.get("lc_events") or []) if "msg_t_recv" in e),
+            )
     elapsed = time.time() - t0
 
     mg = np.asarray(res["min_gap"], dtype=float)[1:]

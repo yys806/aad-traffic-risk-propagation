@@ -204,6 +204,10 @@ class ControllerHook:
         self.last_rx_count = 0            # 上一条消息实际接收车数
         self.per_vehicle_override = {}    # 逐车安全层改写帧数
         self.per_vehicle_rx = set()       # 实际接收消息的车号
+        # AAD S1（2026-12-06）：lanechange 模式的采纳日志。只记录，不参与控制、
+        # 不写 v_tgt、不进 _active，保证与改动前逐位一致。
+        self.adoption_log = []
+        self.adoption_map = {}            # veh_id -> 该车唯一一条采纳记录
 
 
     def _state(self, vid: int) -> C.VehicleState:
@@ -326,6 +330,34 @@ class ControllerHook:
                     # r26 lanechange 模式：消息只授予换道许可，绝不改为减速指令
                     if self.msg_mode != "lanechange":
                         self.ctl.adopt_message(message, vid, t_adopt=float(t), factor_eff=f_eff)
+                    else:
+                        # AAD S1（2026-12-06）：lanechange 模式补采纳记录。
+                        # 只走生命周期（SENT/DELIVERED/REJECTED/ADOPTED + TTL 校验），
+                        # 不设 v_tgt、不进 _active —— 控制行为与改动前逐位一致。
+                        _rec = self.ctl.lifecycle.adopt(
+                            message,
+                            vehicle_id=int(vid),
+                            vehicle_position=float(x[vid]),
+                            eligible_vehicles=self.ctl.eligible_vehicles,
+                            t_adopt=float(t),
+                            ttl_net=self.ctl.config.TTL_net,
+                            ttl_info=self.ctl.config.TTL_info,
+                        )
+                        _d_up = ((float(message.x_src) - float(x[vid])) % self.period
+                                 if self.period else float(message.x_src) - float(x[vid]))
+                        _entry = dict(
+                            t_recv=float(t), veh_id=int(vid),
+                            x_v=float(x[vid]), v_v=float(v[vid]),
+                            x_src=float(message.x_src), v_src=float(message.v_src),
+                            event_id=int(getattr(message, "event_id", -1)),
+                            msg_id=int(getattr(message, "message_id", -1)),
+                            kind=str(getattr(message, "kind", "")),
+                            d_up=float(_d_up),
+                            t_allow=float(t) + float(self.tau_react),
+                            reject_code=getattr(_rec, "reject_code", None),
+                        )
+                        self.adoption_log.append(_entry)
+                        self.adoption_map[int(vid)] = _entry
                     self.per_vehicle_rx.add(int(vid))
                     # r26：收到消息即获得一次换道许可（内核负责间隙检查与只换一次）
                     # AAD 1.3.0：许可不立即生效，等 τ_react 后（司机看提示→决定换道）
