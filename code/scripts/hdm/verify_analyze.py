@@ -100,6 +100,21 @@ def euler_edi(d, t0, lo, hi, th=3.4, cap=5.6):
     return tot / car_s if car_s > 0 else None
 
 
+def lag_total(d, t0, idx, th=3.4, cap=5.6):
+    """与 lag_edi 同一积分，但返回总量（不归一），用于闭合校验。"""
+    if idx.size == 0:
+        return 0.0
+    tot = 0.0
+    for k in range(t0, d["x"].shape[0]):
+        dr = d["drac"][k][idx]
+        ok = np.isfinite(dr)
+        e = np.maximum(dr[ok] - th, 0.0)
+        if cap is not None:
+            e = np.minimum(e, cap)
+        tot += float(e.sum()) * DT
+    return tot
+
+
 def zone_split(d, t0, idx_all, th=3.4, cap=5.6):
     """5 区段 × 3 车道，固定车·秒，用于闭合校验。"""
     out = {}
@@ -111,8 +126,6 @@ def zone_split(d, t0, idx_all, th=3.4, cap=5.6):
             if sel.size == 0:
                 out[f"{name}|{tag}"] = 0.0
                 continue
-            frames = d["x"].shape[0] - t0
-            car_s = sel.size * frames * DT
             tot = 0.0
             for k in range(t0, d["x"].shape[0]):
                 dr = d["drac"][k][sel]; ok = np.isfinite(dr)
@@ -120,7 +133,7 @@ def zone_split(d, t0, idx_all, th=3.4, cap=5.6):
                 if cap is not None:
                     e = np.minimum(e, cap)
                 tot += float(e.sum()) * DT
-            out[f"{name}|{tag}"] = tot / car_s if car_s > 0 else 0.0
+            out[f"{name}|{tag}"] = tot          # 总量，不归一（闭合校验专用）
     return out
 
 
@@ -230,10 +243,20 @@ def main() -> int:
         ds = load(D, s, "11b"); t0 = t0_of(load(D, s, "10"))
         idxa = fleet(load(D, s, "10"), t0, 0.0, L)
         zs = zone_split(ds, t0, idxa)
-        tot = sum(zs.values()); whole = lag_edi(ds, t0, idxa)
+        tot = sum(zs.values()); whole = lag_total(ds, t0, idxa)
         if whole and whole > 0:
             clos.append(abs(tot - whole) / whole)
     out["zone_closure"] = {"max_rel_err": float(max(clos)) if clos else None, "n": len(clos)}
+    # 十五块拆账（总量口径，11b 对 10 的差值，正值=风险增加）
+    split_delta = {}
+    for r in ok:
+        s_ = r["seed"]
+        b10 = load(D, s_, "10"); b11 = load(D, s_, "11b")
+        t0_ = t0_of(b10); idxa_ = fleet(b10, t0_, 0.0, L)
+        z11 = zone_split(b11, t0_, idxa_); z10 = zone_split(b10, t0_, idxa_)
+        for k_ in z11:
+            split_delta.setdefault(k_, []).append(z11[k_] - z10[k_])
+    out["zone_split_delta"] = {k_: float(np.median(v)) for k_, v in split_delta.items()}
 
     json.dump(out, open(os.path.join(D, "verify_result.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)

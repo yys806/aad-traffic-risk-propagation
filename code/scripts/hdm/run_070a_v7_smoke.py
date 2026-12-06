@@ -81,12 +81,26 @@ class ControllerHook:
                  a_floor=0.0, d_far=400.0, ctrl_mode="physics", k_prop=0.4,
                  lc_out=None,
                  tau_react=0.0,
+                 random_target=False,
+                 random_seed=0,
+                 rt_lo=1000.0,
+                 rt_hi=3000.0,
+                 msg_lo=0.0,
+                 msg_hi=None,
                  tau_comm=0.0,
                  loss=0.0,
                  comm_seed=0,
                  release_mode="tail", release_gap=50.0):
         self.fix_release = fix_release
         self.ctl = ctl
+        # 2.5.0 归因消融：随机靶向臂。True 时忽略空间窗口，改为随机抽与真实靶向等量的车。
+        self.random_target = bool(random_target)
+        self._rt_rng = np.random.default_rng(int(random_seed) if random_seed else 0)
+        self.rt_lo = float(rt_lo)
+        self.rt_hi = float(rt_hi)
+        # 2.5.0 诊断臂：把接收窗口整体移到指定区间 (msg_lo, msg_hi]，用于「区外确定性靶向」
+        self.msg_lo = float(msg_lo)
+        self.msg_hi = None if msg_hi is None else float(msg_hi)
         # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
         # 给定时只让「源车上游 0 < d_up <= r_msg」的车接收，符合协议锁。
         self.r_msg = None if r_msg is None else float(r_msg)
@@ -246,7 +260,29 @@ class ControllerHook:
             # AAD 1.4.0：送达时刻 + 端到端时延；浮点边界按 1e-12 容差判
             if t >= t_deliver + self.tau_comm - 1e-12:
                 n_rx = 0
+                # 2.5.0：随机靶向臂，先按真实规则数出应通知数量，再随机抽等量车
+                _rt_chosen = None
+                if self.random_target:
+                    # 2.5.0 修正：随机范围限定在「上游 1000–3000 m」——
+                    # 既不与真实靶向窗口 (0,1000] 重叠（否则退化为 B），
+                    # 也不把目标区 (400,1500] 内的车抽进来（那会混入「清空目标区」的另一个机制，
+                    # 实测单种子下会让 D 臂远场 EDI 异常偏低，属对照污染）。
+                    _pool, _n_true = [], 0
+                    for v in range(1, self.n_veh):
+                        if self.only_src_lane and int(lane[v]) != int(lane[0]):
+                            continue
+                        _dx = float(message.x_src) - float(x[v])
+                        _d = (_dx % self.period) if self.period else _dx
+                        if 0.0 < _d <= self.r_msg:
+                            _n_true += 1
+                        if self.rt_lo < _d <= self.rt_hi:
+                            _pool.append(v)
+                    _k = min(_n_true, len(_pool))
+                    _rt_chosen = set(int(v) for v in
+                                     self._rt_rng.choice(_pool, size=_k, replace=False)) if _k > 0 else set()
                 for vid in range(1, self.n_veh):
+                    if _rt_chosen is not None and vid not in _rt_chosen:
+                        continue
                     # 渗透率门控（AAD 2.5.0）：只有装了终端的车才可能收到消息。
                     # 默认 eligible 为全体时该分支恒不触发，与旧行为逐位一致。
                     _elig = getattr(getattr(self, "ctl", None), "eligible_vehicles", None)
@@ -259,10 +295,13 @@ class ControllerHook:
                         continue
                     if self.only_src_lane and int(lane[vid]) != int(lane[0]):
                         continue
-                    if self.r_msg is not None:
+                    if self.r_msg is not None and not self.random_target:
+                        # 2.5.0：随机靶向臂绕过空间窗口（窗口已由随机抽样替代）；
+                        # 其余情况按 (msg_lo, msg_hi] 过滤，msg_hi 缺省时用 r_msg
                         dx = float(message.x_src) - float(x[vid])
                         d_up = (dx % self.period) if self.period else dx
-                        if not (0.0 < d_up <= self.r_msg):
+                        _hi = self.r_msg if self.msg_hi is None else self.msg_hi
+                        if not (self.msg_lo < d_up <= _hi):
                             continue
                     self._state(vid)
                     f_eff = None
