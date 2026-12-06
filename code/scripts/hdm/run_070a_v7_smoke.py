@@ -87,6 +87,9 @@ class ControllerHook:
                  rt_hi=3000.0,
                  msg_lo=0.0,
                  msg_hi=None,
+                 no_lc_permit=False,
+                 blind_permit=False,
+                 x_src_true=None,
                  tau_comm=0.0,
                  loss=0.0,
                  comm_seed=0,
@@ -98,9 +101,17 @@ class ControllerHook:
         self._rt_rng = np.random.default_rng(int(random_seed) if random_seed else 0)
         self.rt_lo = float(rt_lo)
         self.rt_hi = float(rt_hi)
-        # 2.5.0 诊断臂：把接收窗口整体移到指定区间 (msg_lo, msg_hi]，用于「区外确定性靶向」
+        # 2.5.0 诊断臂：把接收窗口整体移到指定区间 (msg_lo, msg_hi]
         self.msg_lo = float(msg_lo)
         self.msg_hi = None if msg_hi is None else float(msg_hi)
+        # AAD S1 诊断臂（2026-12-06）：
+        #   no_lc_permit —— 收到消息、记录采纳，但不授予换道许可（A1-NP）
+        #   blind_permit —— 不发消息，直接按真值窗口授予换道许可（A1-PN）
+        #   x_src_true   —— 筛选用真坐标，消息载荷用传进来的（可能被改过的）坐标（Af 错源）
+        self.no_lc_permit = bool(no_lc_permit)
+        self.blind_permit = bool(blind_permit)
+        self.x_src_true = None if x_src_true is None else float(x_src_true)
+        self._blind_done = False
         # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
         # 给定时只让「源车上游 0 < d_up <= r_msg」的车接收，符合协议锁。
         self.r_msg = None if r_msg is None else float(r_msg)
@@ -264,6 +275,9 @@ class ControllerHook:
             # AAD 1.4.0：送达时刻 + 端到端时延；浮点边界按 1e-12 容差判
             if t >= t_deliver + self.tau_comm - 1e-12:
                 n_rx = 0
+                # AAD S1：筛选用「真坐标」；消息载荷里的坐标可能是错的（Af 错源臂）
+                _xsrc_f = (self.x_src_true if self.x_src_true is not None
+                           else float(message.x_src))
                 # 2.5.0：随机靶向臂，先按真实规则数出应通知数量，再随机抽等量车
                 _rt_chosen = None
                 if self.random_target:
@@ -272,17 +286,18 @@ class ControllerHook:
                     # 也不把目标区 (400,1500] 内的车抽进来（那会混入「清空目标区」的另一个机制，
                     # 实测单种子下会让 D 臂远场 EDI 异常偏低，属对照污染）。
                     _pool, _n_true = [], 0
-                    for v in range(1, self.n_veh):
-                        if self.only_src_lane and int(lane[v]) != int(lane[0]):
+                    # 注意：循环变量不能叫 v —— 参数 v 是速度数组，后面采纳日志要用它
+                    for _vv in range(1, self.n_veh):
+                        if self.only_src_lane and int(lane[_vv]) != int(lane[0]):
                             continue
-                        _dx = float(message.x_src) - float(x[v])
+                        _dx = _xsrc_f - float(x[_vv])
                         _d = (_dx % self.period) if self.period else _dx
                         if 0.0 < _d <= self.r_msg:
                             _n_true += 1
                         if self.rt_lo < _d <= self.rt_hi:
-                            _pool.append(v)
+                            _pool.append(_vv)
                     _k = min(_n_true, len(_pool))
-                    _rt_chosen = set(int(v) for v in
+                    _rt_chosen = set(int(_c) for _c in
                                      self._rt_rng.choice(_pool, size=_k, replace=False)) if _k > 0 else set()
                 for vid in range(1, self.n_veh):
                     if _rt_chosen is not None and vid not in _rt_chosen:
@@ -302,7 +317,7 @@ class ControllerHook:
                     if self.r_msg is not None and not self.random_target:
                         # 2.5.0：随机靶向臂绕过空间窗口（窗口已由随机抽样替代）；
                         # 其余情况按 (msg_lo, msg_hi] 过滤，msg_hi 缺省时用 r_msg
-                        dx = float(message.x_src) - float(x[vid])
+                        dx = _xsrc_f - float(x[vid])
                         d_up = (dx % self.period) if self.period else dx
                         _hi = self.r_msg if self.msg_hi is None else self.msg_hi
                         if not (self.msg_lo < d_up <= _hi):
@@ -361,7 +376,12 @@ class ControllerHook:
                     self.per_vehicle_rx.add(int(vid))
                     # r26：收到消息即获得一次换道许可（内核负责间隙检查与只换一次）
                     # AAD 1.3.0：许可不立即生效，等 τ_react 后（司机看提示→决定换道）
-                    if self.lc_out is not None:
+                    # AAD S1（2026-12-06）：PLACEBO 消息**不授予**换道许可。
+                    # 安慰剂臂必须与真消息臂只在「载荷真假」上不同，不能同样触发换道；
+                    # 否则 Ap 与 A1 逐位相同（冒烟实测过），安慰剂失效。
+                    if (self.lc_out is not None
+                            and not self.no_lc_permit
+                            and str(getattr(message, "kind", "RISK")) != "PLACEBO"):
                         self.lc_out.setdefault(int(vid), float(t) + self.tau_react)
                     n_rx += 1
                 self.last_rx_count = n_rx
@@ -371,6 +391,19 @@ class ControllerHook:
                     self.tail_x0 = float(message.x_src)
                     self.tail_t0 = float(message.t_evt)
                     self.pending_msg = message
+
+        # ---- AAD S1 诊断臂：盲许可（A1-PN）——不发消息，按真值窗口直接授予换道许可 ----
+        # 与 A1 唯一的差别是「没有信息」：同样这批车、同样一次换道机会，但没人告诉它们。
+        if self.blind_permit and not self._blind_done and self.period and t >= 20.0:
+            self._blind_done = True
+            if self.lc_out is not None and self.r_msg is not None:
+                _x_src_b = float(x[0])
+                for _vb in range(1, self.n_veh):
+                    if self.only_src_lane and int(lane[_vb]) != int(lane[0]):
+                        continue
+                    _d_b = (_x_src_b - float(x[_vb])) % self.period
+                    if 0.0 < _d_b <= self.r_msg:
+                        self.lc_out.setdefault(int(_vb), float(t) + self.tau_react)
 
         # ---- 第二步之二：追队尾模式，每帧重算目标速度（规格 0.7.9 N1+N3）----
         if self.msg_mode == "chase" and self.tail_x0 is not None and self.r_msg is not None:

@@ -94,7 +94,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None):
+def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -129,6 +129,10 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     # r26 换场景：消息触发的一次性换道触发表。消息层写入（收到消息的车），
     # 内核读取并在成功换道后自删，保证一辆车一辈子只换一次。
     lc_trigger = {}
+    # AAD S1 换道回放臂（Ar）：直接注入预计算好的换道时刻表 {veh_id: t_start}
+    if lc_plan:
+        for _k, _t in dict(lc_plan).items():
+            lc_trigger[int(_k)] = float(_t)
     if controller:
         ctl = C.ControllerV7(
             eligible_vehicles=(range(1, N) if penetration >= 1.0 else
@@ -162,11 +166,15 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
             nonlocal msg_record
             if msg_record is None and kw["t"] >= WARM:
                 msg_record = dict(x_src=float(kw["x"][0]), v_src=float(kw["v"][0]))
-                kind = ("RISK" if src else "PLACEBO") if opn else None
+                kind = (msg_kind if msg_kind is not None
+                        else ("RISK" if src else "PLACEBO")) if opn else None
                 if kind is not None:
                     msg = build_message(kind, WARM, msg_record["x_src"] + float(msg_x_offset),
                                         msg_record["v_src"])
                     hook.pending = (msg, WARM + DT)   # τ_msg = 1 帧（理想通信）
+                    # AAD S1 错源臂（Af）：载荷坐标被改过时，把真坐标交给 hook 用于筛选
+                    if float(msg_x_offset) != 0.0:
+                        hook.x_src_true = float(msg_record["x_src"])
             return hook(**kw)
 
     t0 = time.time()
