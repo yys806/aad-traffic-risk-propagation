@@ -59,6 +59,11 @@ ARMS = {
     "Af": dict(run_arm="11b", msg_x_offset=600.0),
     # Ar：不发消息，强制回放 A1 那几次换道（谁、何时）；需要先跑 A1 拿事件表
     "Ar": dict(run_arm="10"),
+    # ---- 控制器 v2（2026-12-07）：让消息内容真正进入决策 ----
+    "V2A1": dict(run_arm="11b", hook_kw={"v2_control": True}),
+    "V2Af": dict(run_arm="11b", msg_x_offset=600.0, hook_kw={"v2_control": True}),
+    "V2Af300": dict(run_arm="11b", msg_x_offset=300.0, hook_kw={"v2_control": True}),
+    "V2Af1200": dict(run_arm="11b", msg_x_offset=1200.0, hook_kw={"v2_control": True}),
 }
 
 

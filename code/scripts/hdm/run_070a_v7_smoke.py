@@ -90,6 +90,9 @@ class ControllerHook:
                  no_lc_permit=False,
                  blind_permit=False,
                  x_src_true=None,
+                 v2_control=False,
+                 t_adv=20.0,
+                 w_tail=-10.0,
                  tau_comm=0.0,
                  loss=0.0,
                  comm_seed=0,
@@ -112,6 +115,15 @@ class ControllerHook:
         self.blind_permit = bool(blind_permit)
         self.x_src_true = None if x_src_true is None else float(x_src_true)
         self._blind_done = False
+        # ---- AAD v2 内容条件化控制（2026-12-07）----
+        # 收到消息的车按「消息里的位置/车速/事件时刻」估队尾与到达时刻，
+        # 到点才换道；换不了就按距离兜底减速。坐标真正进入决策。
+        self.v2_control = bool(v2_control)
+        self.t_adv = float(t_adv)        # 提前多少秒准备换道
+        self.w_tail = float(w_tail)      # 队尾传播速度（m/s，负=向上游）
+        self.v2_msg = {}                 # vid -> 消息载荷
+        self.v2_triggered = set()
+        self.v2_log = []
         # 消息接收半径（米）。None = 全广播（旧行为，仅 run_070a 用）；
         # 给定时只让「源车上游 0 < d_up <= r_msg」的车接收，符合协议锁。
         self.r_msg = None if r_msg is None else float(r_msg)
@@ -381,8 +393,17 @@ class ControllerHook:
                     # 否则 Ap 与 A1 逐位相同（冒烟实测过），安慰剂失效。
                     if (self.lc_out is not None
                             and not self.no_lc_permit
+                            and not self.v2_control
                             and str(getattr(message, "kind", "RISK")) != "PLACEBO"):
                         self.lc_out.setdefault(int(vid), float(t) + self.tau_react)
+                    # v2：登记消息载荷，换道时机由 ETA 判断（不是收到就换）
+                    if self.v2_control and str(getattr(message, "kind", "RISK")) != "PLACEBO":
+                        self.v2_msg[int(vid)] = dict(
+                            t_recv=float(t), t_evt=float(message.t_evt),
+                            x_src=float(message.x_src), v_src=float(message.v_src),
+                            lane_src=int(getattr(message, "lane_src", 0)),
+                            ttl=float(getattr(message, "ttl", 1.0e9)),
+                        )
                     n_rx += 1
                 self.last_rx_count = n_rx
                 self.pending = None
@@ -617,6 +638,37 @@ class ControllerHook:
                     if _am >= _at:
                         _ph[_v] = 3
         self.phase_log.append(_ph)
+
+        # ---- AAD v2：内容条件化控制（每帧对已收信车重算 ETA）----
+        if self.v2_control and self.v2_msg:
+            for _vid, _m in list(self.v2_msg.items()):
+                if t - _m["t_recv"] > _m["ttl"]:
+                    self.v2_msg.pop(_vid, None)
+                    continue
+                if int(lane[_vid]) != int(_m["lane_src"]):
+                    self.v2_msg.pop(_vid, None)     # 已不在被堵车道
+                    continue
+                if self.period:
+                    _D = (_m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
+                          - float(x[_vid])) % self.period
+                else:
+                    _D = (_m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
+                          - float(x[_vid]))
+                if _D <= 0.0:
+                    continue                         # 已越过事件点
+                _eta = _D / max(float(v[_vid]) - self.w_tail, 1e-3)
+                if _eta <= self.t_adv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
+                    self.lc_out.setdefault(int(_vid), float(t))
+                    self.v2_triggered.add(int(_vid))
+                    self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
+                                            eta=float(_eta), kind="lc"))
+                elif _eta <= 2.0 and int(_vid) not in self.v2_triggered:
+                    # 来不及换道：按距离兜底减速，但不超过阈值的 50%
+                    _a = -(float(v[_vid]) - _m["v_src"]) ** 2 / (2.0 * max(_D - 5.0, 1.0))
+                    _a = max(_a, -0.5 * 3.4)
+                    a_exec[_vid] = min(a_exec[_vid], _a)
+                    self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
+                                            a=float(_a), kind="fb"))
         return a_exec
 
 
@@ -626,7 +678,8 @@ class ControllerHook:
 MSG_QUEUE_SPEED = 3.0
 
 
-def build_message(kind: str, t_evt: float, x_src: float, v_src: float):
+def build_message(kind: str, t_evt: float, x_src: float, v_src: float,
+                  lane_src: int = 0, ttl: float = 1.0e9):
     """消息载荷。t_evt 是真实急刹起点，检测 0.5 s + 传输 0.1 s。"""
     t_gen = t_evt + 0.5
     t_recv = t_gen + 0.1
@@ -640,6 +693,8 @@ def build_message(kind: str, t_evt: float, x_src: float, v_src: float):
         t_recv=t_recv,
         x_src=x_src,
         v_src=v_src,
+        lane_src=int(lane_src),
+        ttl=float(ttl),
     )
 
 

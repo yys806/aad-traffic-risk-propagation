@@ -43,6 +43,11 @@ class Message:
     t_recv: float
     x_src: float
     v_src: float
+    # AAD v2（2026-12-07）：事件所在车道与消息有效期。
+    # lane_src 让控制器能判断「我是否在被堵车道」并选目标车道；
+    # ttl 防止堵车恢复后仍按旧消息动作（stale 泄漏换形式回来）。
+    lane_src: int = 0
+    ttl: float = 1.0e9
 
     def __post_init__(self) -> None:
         if self.kind not in {"RISK", "PLACEBO"}:

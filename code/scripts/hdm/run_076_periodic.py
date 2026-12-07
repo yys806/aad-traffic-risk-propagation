@@ -23,7 +23,7 @@ import controller_v7 as C  # noqa: E402
 from run_070a_v7_smoke import ControllerHook, build_message  # noqa: E402
 
 DT = 0.05
-R_MSG = 1000.0   # 消息接收半径（米）：只发给源车上游 0 < d_up <= 1000 m 的车
+R_MSG = 1500.0   # 消息接收半径（米）：2026-12-07 与目标区 400-1500 对齐（原 1000 只重叠 600 m）
 WARM = 20.0
 RAMP = 6.0
 V_TARGET_EVENT = 3.0
@@ -170,7 +170,8 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
                         else ("RISK" if src else "PLACEBO")) if opn else None
                 if kind is not None:
                     msg = build_message(kind, WARM, msg_record["x_src"] + float(msg_x_offset),
-                                        msg_record["v_src"])
+                                        msg_record["v_src"], lane_src=int(kw["lane"][0]),
+                                        ttl=float(hold))
                     hook.pending = (msg, WARM + DT)   # τ_msg = 1 帧（理想通信）
                     # AAD S1 错源臂（Af）：载荷坐标被改过时，把真坐标交给 hook 用于筛选
                     if float(msg_x_offset) != 0.0:
