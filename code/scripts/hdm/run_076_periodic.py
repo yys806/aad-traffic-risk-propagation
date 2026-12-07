@@ -212,6 +212,8 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     )
     if hook is not None:
         res["_hook"] = hook          # 供实现检查读取计数，不参与任何数值计算
+        # AAD v2：逐事件日志（每条消息的 ETA 触发/兜底减速），供追溯
+        res["v2_log"] = getattr(hook, "v2_log", None) or []
         # AAD S1（2026-12-06）：把「消息采纳」与「换道事件」串成可追溯链。
         # 只做关联与统计，不改任何轨迹。
         _adopt = getattr(hook, "adoption_log", None) or []

@@ -64,6 +64,8 @@ ARMS = {
     "V2Af": dict(run_arm="11b", msg_x_offset=600.0, hook_kw={"v2_control": True}),
     "V2Af300": dict(run_arm="11b", msg_x_offset=300.0, hook_kw={"v2_control": True}),
     "V2Af1200": dict(run_arm="11b", msg_x_offset=1200.0, hook_kw={"v2_control": True}),
+    # 内容盲匹配臂：车号与真消息相同，但换道时刻±6 s 打乱（剪掉信息时机的作用）
+    "A1CB": dict(run_arm="10"),
 }
 
 
@@ -105,6 +107,20 @@ def _job(args):
         # 随机靶向臂：每个种子独立随机流（可复现）
         if spec.get("random_target"):
             spec.setdefault("random_seed", 90000 + seed)
+        # 内容盲臂（A1CB）：同车号、时刻打乱 ±6 s
+        if arm_name == "A1CB":
+            ev_path = os.path.join(out_dir, f"V2A1_{seed}_events.json")
+            if not os.path.exists(ev_path):
+                raise RuntimeError("缺少同种子 V2A1 的换道事件表，请先跑 V2A1")
+            with open(ev_path, encoding="utf-8") as ef:
+                evs = json.load(ef)
+            import random as _rnd
+            _r = _rnd.Random(seed)
+            msg_evs = [e for e in evs if "msg_t_recv" in e]
+            vehs = [int(e["veh_id"]) for e in msg_evs]
+            times = [float(e["t_start"]) for e in msg_evs]
+            _r.shuffle(times)   # 时刻分布不变，只打乱「谁在哪个时刻换」
+            spec["lc_plan"] = dict(zip(vehs, times))
         # 换道回放臂（Ar）：读同种子 A1 的换道事件，只回放「来自消息」的那几次
         if arm_name == "Ar":
             ev_path = os.path.join(out_dir, f"A1_{seed}_events.json")
@@ -130,6 +146,11 @@ def _job(args):
         )
         lane_ch = int((np.diff(np.asarray(res["hist_lane"]), axis=0) != 0).sum())
         ev = res.get("lc_events") or []
+        try:
+            with open(os.path.join(out_dir, f"{tag}_v2log.json"), "w", encoding="utf-8") as vf:
+                json.dump(res.get("v2_log") or [], vf, ensure_ascii=False, default=float)
+        except Exception:
+            pass
         try:
             with open(os.path.join(out_dir, f"{tag}_events.json"), "w", encoding="utf-8") as ef:
                 json.dump(ev, ef, ensure_ascii=False, default=float)
