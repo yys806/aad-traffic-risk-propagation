@@ -64,6 +64,8 @@ ARMS = {
     "V2Af": dict(run_arm="11b", msg_x_offset=600.0, hook_kw={"v2_control": True}),
     "V2Af300": dict(run_arm="11b", msg_x_offset=300.0, hook_kw={"v2_control": True}),
     "V2Af1200": dict(run_arm="11b", msg_x_offset=1200.0, hook_kw={"v2_control": True}),
+    # Oracle 臂：控制器直接读真实队尾（速度<5 的最上游位置），信息完美的上界
+    "V2Oracle": dict(run_arm="11b", hook_kw={"v2_control": True, "oracle_tail": True}),
     # 内容盲匹配臂：车号与真消息相同，但换道时刻±6 s 打乱（剪掉信息时机的作用）
     "A1CB": dict(run_arm="10"),
 }

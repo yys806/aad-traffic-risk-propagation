@@ -93,6 +93,7 @@ class ControllerHook:
                  v2_control=False,
                  t_adv=20.0,
                  w_tail=-10.0,
+                 oracle_tail=False,
                  tau_comm=0.0,
                  loss=0.0,
                  comm_seed=0,
@@ -121,6 +122,8 @@ class ControllerHook:
         self.v2_control = bool(v2_control)
         self.t_adv = float(t_adv)        # 提前多少秒准备换道
         self.w_tail = float(w_tail)      # 队尾传播速度（m/s，负=向上游）
+        # Oracle 臂：直接用仿真器里的真实队尾（速度<5 的最上游位置），作为信息完美的上界
+        self.oracle_tail = bool(oracle_tail)
         self.v2_msg = {}                 # vid -> 消息载荷
         self.v2_triggered = set()
         self.v2_log = []
@@ -648,12 +651,16 @@ class ControllerHook:
                 if int(lane[_vid]) != int(_m["lane_src"]):
                     self.v2_msg.pop(_vid, None)     # 已不在被堵车道
                     continue
+                _est = _m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
+                if self.oracle_tail and self.period:
+                    _slow = np.where(v < 5.0)[0]
+                    if len(_slow) > 0:
+                        _ds = (float(x[0]) - x[_slow]) % self.period
+                        _est = float(x[0]) - float(_ds.max())
                 if self.period:
-                    _D = (_m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
-                          - float(x[_vid])) % self.period
+                    _D = (_est - float(x[_vid])) % self.period
                 else:
-                    _D = (_m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
-                          - float(x[_vid]))
+                    _D = _est - float(x[_vid])
                 if _D <= 0.0:
                     continue                         # 已越过事件点
                 _eta = _D / max(float(v[_vid]) - self.w_tail, 1e-3)
