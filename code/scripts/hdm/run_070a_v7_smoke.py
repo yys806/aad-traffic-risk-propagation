@@ -94,6 +94,7 @@ class ControllerHook:
                  v2_control=False,
                  v2_no_brake=False,
                  t_adv=20.0,
+                 t_adv_sigma=0.0,
                  w_tail=-3.18,
                  oracle_tail=False,
                  tau_comm=0.0,
@@ -124,6 +125,30 @@ class ControllerHook:
         self.v2_control = bool(v2_control)
         self.v2_no_brake = bool(v2_no_brake)   # 2026-12-09：B1 臂用，关掉 ETA≤2s 兜底减速
         self.t_adv = float(t_adv)        # 提前多少秒准备换道
+        # 2026-12-11 任务 1.0.1（S10 决策异质性）：每车 ETA 阈值异质性。
+        # t_adv_sigma=0 时 t_adv_vec=None，走原标量路径，且不消耗任何随机数
+        # （保证 σ=0 与主批逐位一致）。σ>0 时用「独立 RNG」按 vid 抽一次并固定：
+        # 对数正态，均值锁在 t_adv、标准差 = t_adv_sigma（天然为正，无截断问题）。
+        self.t_adv_sigma = float(t_adv_sigma)
+        self.t_adv_vec = None
+        if self.t_adv_sigma > 0.0:
+            _sig_rng = np.random.default_rng(
+                (int(random_seed) * 2654435761 + 0x9E3779B9) & 0xFFFFFFFF)
+            _z = _sig_rng.standard_normal(int(n_veh))
+            _m, _s = float(t_adv), float(self.t_adv_sigma)
+            _dist = str(os.environ.get("AAD_TADV_DIST", "lognorm")).strip().lower()
+            if _dist == "beta":
+                # 有界复核（GPT 建议）：Beta 校准到 [2,60] s，均值 20、标准差 = σ
+                _lo, _hi = 2.0, 60.0
+                _mm = (_m - _lo) / (_hi - _lo)
+                _vv = (_s / (_hi - _lo)) ** 2
+                _k = _mm * (1.0 - _mm) / _vv - 1.0
+                _a, _b = _mm * _k, (1.0 - _mm) * _k
+                self.t_adv_vec = _lo + (_hi - _lo) * _sig_rng.beta(_a, _b, int(n_veh))
+            else:
+                _s2 = np.log1p((_s / _m) ** 2)          # 对数方差
+                _mu = np.log(_m) - 0.5 * _s2            # 保证 E[X]=m
+                self.t_adv_vec = np.exp(_mu + np.sqrt(_s2) * _z)
         self.w_tail = float(w_tail)      # 队尾传播速度（m/s，负=向上游）
         # Oracle 臂：直接用仿真器里的真实队尾（速度<5 的最上游位置），作为信息完美的上界
         self.oracle_tail = bool(oracle_tail)
@@ -743,6 +768,8 @@ class ControllerHook:
                 # 2026-12-09 修复缺陷 5：原代码为 if(ETA≤20 换道) / elif(ETA≤2 兜底)，
                 # 因 ETA≤2 必满足 ETA≤20，elif 永不执行（3272 条日志零 kind="fb"）。
                 # 现改为「先判兜底、再判换道」：ETA≤2 说明已来不及换道，应减速。
+                _tadv = (self.t_adv_vec[int(_vid)]
+                         if self.t_adv_vec is not None else self.t_adv)
                 if _eta <= 2.0 and int(_vid) not in self.v2_triggered and not self.v2_no_brake:
                     # 来不及换道：按距离兜底减速，但不超过阈值的 50%
                     # 2026-12-09 修复缺陷 7：原用 _m["v_src"]（消息生成时刻的源车瞬时速度
@@ -754,7 +781,7 @@ class ControllerHook:
                     self.v2_triggered.add(int(_vid))
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             a=float(_a), kind="fb"))
-                elif _eta <= self.t_adv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
+                elif _eta <= _tadv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
                     # 2026-12-09 修复缺陷 4：v1 用 t + tau_react，v2 原用 t（立即），
                     # 导致 A1 与 V2A1 的差异混入「1 秒反应延迟」。现统一为 t + tau_react。
                     self.lc_out.setdefault(int(_vid), float(t) + self.tau_react)

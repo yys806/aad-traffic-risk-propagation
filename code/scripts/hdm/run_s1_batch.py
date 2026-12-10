@@ -163,8 +163,13 @@ def _job(args):
         run_arm = spec.pop("run_arm")
         # hook_kw 与 BASE 合并，避免 Aw 的 rt_lo/rt_hi 把 tau_react 挤掉
         if "hook_kw" in spec:
-            hk = dict(BASE.get("hook_kw") or {})
+            _hk0 = BASE.get("hook_kw")
+            hk: dict = dict(_hk0) if isinstance(_hk0, dict) else {}
             hk.update(spec["hook_kw"])
+            # 2026-12-11 任务 1.0.1：ETA 阈值异质性（环境变量传，0/缺省=原标量路径）
+            _sig = float(os.environ.get("AAD_TADV_SIGMA", "0") or 0)
+            if _sig > 0:
+                hk["t_adv_sigma"] = _sig
             spec["hook_kw"] = hk
         # 随机靶向臂：每个种子独立随机流（可复现）
         if spec.get("random_target"):
@@ -293,6 +298,8 @@ def main():
     ap.add_argument("--tau-comm", type=float, default=None, help="消息通信时延（s），默认 0")
     ap.add_argument("--ttc-min", type=float, default=None, help="换道最小 TTC（s），默认 4（只改内核门，MOBIL 门固定 4）")
     ap.add_argument("--warm", type=float, default=None, help="预热时长（s），默认 20")
+    ap.add_argument("--tadv-sigma", type=float, default=None,
+                    help="每车 ETA 阈值异质性标准差（s），默认 0=全体同一阈值（S10）")
     args = ap.parse_args()
     # 2026-12-10：allow_abbrev 默认 True 会让 --hw 静默匹配 --hw-side，必须显式检查
     if args.hw is not None:
@@ -305,6 +312,8 @@ def main():
         os.environ["AAD_TTC_MIN"] = str(args.ttc_min)
     if args.warm is not None:
         os.environ["AAD_WARM"] = str(args.warm)
+    if args.tadv_sigma is not None:
+        os.environ["AAD_TADV_SIGMA"] = str(args.tadv_sigma)
 
     seeds = _parse_seeds(args.seeds)
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
