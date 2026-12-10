@@ -409,11 +409,129 @@ def _same_primary_inputs(idx, x, lane, n_lanes, period):
     return True
 
 
-def _np_scalar_gap(dxs, period):
-    """mobil._gap 逐元素（numpy 标量运算，与原实现构造相同）。"""
-    if period is None:
-        return np.fromiter((float(q - P.L) for q in dxs), dtype=float, count=len(dxs))
-    return np.fromiter((float((q % period) - P.L) for q in dxs), dtype=float, count=len(dxs))
+# 步骤 F 开关：True 时激励/安全准则数组化；False 时过门车整车走原逐车评估（第一轮做法），影子对拍用
+_MOBIL_VEC = True
+_IDM_DEN = 2.0 * np.sqrt(P.a * P.b)     # 与 idm_accel_deterministic 里的 2.0 * np.sqrt(a * b) 同式（np.float64）
+
+
+def _pow4_pyfloat(arr):
+    """逐元素用 Python float 的 ** 4（原实现 (v_clamped / v0) ** 4 的两侧都是 Python float）。"""
+    return np.fromiter((q ** 4 for q in arr.tolist()), dtype=float, count=len(arr))
+
+
+def _idm_det_vec(vv, sx, has_l, lx, lv, afree):
+    """mobil.idm_accel_deterministic（默认参数）的逐元素等价版本。
+
+    afree 为每行的自由流项 a * (1 - (v_clamped / v0) ** 4)（调用方按原式逐元素算好）；
+    has_l=False 的行返回 afree（原式 leader_x is None 分支）。其余按原式：
+      s = (lx - sx) - L；s <= 0 返回 -1e6；
+      ss = max((s0 + vc*T) + (vc*dv) / (2*sqrt(a*b)), 0)；aint = (-a) * (ss / max(s, 1e-6)) ** 2。
+    max(p, q) 用 np.where(q > p, q, p) 复刻；**2 逐元素走 numpy 标量（原式 ss 是 np.float64）。
+    """
+    out = afree.copy()
+    m = np.nonzero(has_l)[0]
+    if len(m):
+        s = (lx[m] - sx[m]) - P.L
+        vm = vv[m]
+        vc = np.where(0.0 > vm, 0.0, vm)
+        dv = vm - lv[m]
+        ss = (P.s0 + vc * P.T) + (vc * dv) / _IDM_DEN
+        ss = np.where(0.0 > ss, 0.0, ss)
+        ratio = ss / np.where(1e-6 > s, 1e-6, s)
+        r = afree[m] + (-P.a) * _pow2_scalar(ratio)
+        r[s <= 0.0] = -1e6
+        out[m] = r
+    return out
+
+
+def _mobil_eval_pairs_fast(pv, pc, nl, nf, lane_a, plane, ppos, plen, ordrs, x, v, params, v0_arr):
+    """对已过第 1 段净距门的 (车, 候选车道) 对，数组化计算 evaluate_candidate_lane 的第 2–4 段与
+    两条准则，并按 decide_vehicle_lane_change 的候选顺序选 best，返回获批决策（MobilDecision）。
+
+    前提（调用方保证）：环形（period 非 None）；每辆车都在其 lane 对应的 primary 列表中；
+    nl/nf 为跨车道 primary 查询结果（-1 表示无）。与原实现的对应：
+    - old_leader/old_follower：本车道 primary 中 pos∓1（环形取模），列表只有本车时为 None；
+    - idm_accel_deterministic 见 _idm_det_vec；gain/incentive 的加法顺序与原式相同；
+    - 准则：有新后车且 a_new_nf < -b_safe 拒绝；incentive < a_th 拒绝；
+    - best：偶数车号按 [cur-1, cur+1]、奇数按 [cur+1, cur-1]，后者仅当 incentive > best + 1e-12 时替换。
+    """
+    from mobil import MobilDecision
+    m = len(pv)
+    if m == 0:
+        return []
+    N = len(x)
+    cur = lane_a[pv]
+    ol = np.full(m, -1, dtype=np.int64)
+    of = np.full(m, -1, dtype=np.int64)
+    for l_id in range(len(ordrs)):
+        n = int(plen[l_id])
+        if n < 2:
+            continue
+        s = np.nonzero(cur == l_id)[0]
+        if not len(s):
+            continue
+        p = ppos[pv[s]]
+        ol[s] = ordrs[l_id][(p - 1) % n]
+        of[s] = ordrs[l_id][(p + 1) % n]
+
+    hnl, hnf, hol, hof = nl >= 0, nf >= 0, ol >= 0, of >= 0
+    # 自由流项：只对用到的车（本车、新后车、旧后车）逐车算一次
+    need = np.unique(np.concatenate([pv, nf[hnf], of[hof]]))
+    vn = v[need]
+    vcn = np.where(0.0 > vn, 0.0, vn)
+    if v0_arr is None:
+        v0n = np.full(len(need), float(P.v0))
+    else:
+        v0n = np.fromiter((float(v0_arr[int(q)]) for q in need), dtype=float, count=len(need))
+    af = np.zeros(N)
+    af[need] = P.a * (1.0 - _pow4_pyfloat(vcn / v0n))
+
+    xv, vv_ = x[pv], v[pv]
+    a_old_self = _idm_det_vec(vv_, xv, hol, x[ol], v[ol], af[pv])
+    a_new_self = _idm_det_vec(vv_, xv, hnl, x[nl], v[nl], af[pv])
+    gain_self = a_new_self - a_old_self
+    xf, vf = x[nf], v[nf]
+    a_old_nf = _idm_det_vec(vf, xf, hnf & hnl, x[nl], v[nl], af[nf])
+    a_new_nf = _idm_det_vec(vf, xf, hnf, xv, vv_, af[nf])
+    gain_nf = np.where(hnf, a_new_nf - a_old_nf, 0.0)
+    a_new_nf = np.where(hnf, a_new_nf, 0.0)
+    xo, vo = x[of], v[of]
+    a_old_of = _idm_det_vec(vo, xo, hof, xv, vv_, af[of])
+    a_new_of = _idm_det_vec(vo, xo, hof & hol, x[ol], v[ol], af[of])
+    gain_of = np.where(hof, a_new_of - a_old_of, 0.0)
+    gain_other = gain_nf + gain_of
+    incentive = gain_self + params.p * gain_other
+    appr = ~(hnf & (a_new_nf < -params.b_safe)) & ~(incentive < params.a_th)
+
+    ok = np.nonzero(appr)[0]
+    if not len(ok):
+        return []
+    # 候选顺序：偶数车 [cur-1, cur+1]，奇数车 [cur+1, cur-1]
+    first = np.where(pv % 2 == 0, cur - 1, cur + 1)
+    rank = (pc != first).astype(np.int64)
+    ok = ok[np.lexsort((rank[ok], pv[ok]))]
+    inc_l = incentive.tolist()
+    best = {}
+    for k in ok.tolist():
+        vid = int(pv[k])
+        b = best.get(vid)
+        if b is None or inc_l[k] > inc_l[b] + 1e-12:
+            best[vid] = k
+    gs, go = gain_self.tolist(), gain_other.tolist()
+    aos, ans, anf = a_old_self.tolist(), a_new_self.tolist(), a_new_nf.tolist()
+    out = []
+    for vid, k in best.items():
+        out.append(MobilDecision(
+            veh_id=vid, from_lane=int(cur[k]), to_lane=int(pc[k]),
+            approved=True, reason="approved",
+            gain_self=gs[k], gain_other=go[k], incentive=inc_l[k],
+            a_old_self=aos[k], a_new_self=ans[k], a_new_follower=anf[k],
+            old_leader=None if ol[k] < 0 else int(ol[k]),
+            new_leader=None if nl[k] < 0 else int(nl[k]),
+            old_follower=None if of[k] < 0 else int(of[k]),
+            new_follower=None if nf[k] < 0 else int(nf[k]),
+        ))
+    return out
 
 
 def decide_step_lane_changes_fast(
@@ -477,28 +595,34 @@ def decide_step_lane_changes_fast(
     pv = np.concatenate(pv)
     pc = np.concatenate(pc)
 
-    survive_cars = set()
+    # 主路径（AAD_FAST）：激励与安全准则整批数组化（mobil_eval_pairs_fast）；
+    # _MOBIL_VEC=False 时退回第一轮做法（过门车整车走原逐车评估），供影子对拍用。
+    approved = []
     if len(pv):
-        # 跨车道前车/后车（与 LaneIndex.get_leaders/get_follower 跨车道分支相同，环形）
         per = idx.period
-        xq = []
-        for a in idx.x.tolist():
-            xm = a % per
-            if xm >= per:
-                xm = 0.0
-            xq.append(xm)
-        xq = np.asarray(xq)
+        # 跨车道前车/后车（与 LaneIndex.get_leaders/get_follower 跨车道分支相同，环形）。
+        # 模位置：np.remainder 与原 Python float 取模逐位相同（见 lane_index_build_fast 说明）。
+        xq = np.remainder(np.asarray(idx.x, dtype=float), per)
+        xq[xq >= per] = 0.0
         nl = np.full(len(pv), -1, dtype=np.int64)
         nf = np.full(len(pv), -1, dtype=np.int64)
+        # 本车道 primary 中的位置（own-lane 查询用）；plane[i] = i 所在的 primary 车道
+        plane = np.full(N, -1, dtype=np.int64)
+        ppos = np.zeros(N, dtype=np.int64)
+        plen = np.zeros(n_lanes, dtype=np.int64)
+        ordrs = []
         for l_id in range(n_lanes):
-            sel = np.nonzero(pc == l_id)[0]
-            if not len(sel):
-                continue
             order = idx.primary[l_id]
             n = len(order)
-            if n == 0:
-                continue
             ordr = np.asarray(order, dtype=np.int64)
+            ordrs.append(ordr)
+            plen[l_id] = n
+            if n:
+                plane[ordr] = l_id
+                ppos[ordr] = np.arange(n)
+            sel = np.nonzero(pc == l_id)[0]
+            if not len(sel) or n == 0:
+                continue
             negs = np.asarray(idx._neg_x_primary[l_id], dtype=float)
             pos = np.searchsorted(negs, -xq[pv[sel]], side="left")
             nl[sel] = ordr[(pos - 1) % n]
@@ -506,13 +630,13 @@ def decide_step_lane_changes_fast(
         rej = np.zeros(len(pv), dtype=bool)
         hl = nl >= 0
         if np.any(hl):
-            g = _np_scalar_gap(x[nl[hl]] - x[pv[hl]], period)
+            g = np.remainder(x[nl[hl]] - x[pv[hl]], period) - P.L
             rej[np.nonzero(hl)[0][g < params.min_gap_safe]] = True
         hf = (nf >= 0) & ~rej
         if np.any(hf):
             ids = np.nonzero(hf)[0]
             vi_, fi_ = pv[ids], nf[ids]
-            gnf = _np_scalar_gap(x[vi_] - x[fi_], period)
+            gnf = np.remainder(x[vi_] - x[fi_], period) - P.L
             closing = v[fi_] - v[vi_]
             pos_c = (closing > 0.0) & (gnf > 1e-6)
             a_nf = np.zeros(len(ids))
@@ -520,18 +644,27 @@ def decide_step_lane_changes_fast(
             ttc_ok = (closing <= 0.0) | (gnf / np.where(1e-6 > closing, 1e-6, closing) >= params.ttc_min_lc)
             bad = (gnf < params.min_gap_safe) | ~ttc_ok | ((-a_nf) > params.b_safe)
             rej[ids[bad]] = True
-        survive_cars = set(int(q) for q in pv[~rej])
 
-    # 过门的车：整车用原逐车评估
-    approved = []
-    for veh_id in survive_cars:
-        dec = Mo.decide_vehicle_lane_change(
-            veh_id=veh_id, t=t, x=x, v=v, lane=lane, n_lanes=n_lanes, lane_index=idx,
-            lc_active=lc_active, cooldown_until=cooldown_until, params=params, v0_arr=v0_arr,
-            last_from_lane=last_from_lane, last_lc_start=last_lc_start, period=period,
-        )
-        if dec is not None and dec.approved:
-            approved.append(dec)
+        # 本车不在其 lane 对应的 primary 列表中（索引快照与 lane 不一致）时，原实现会走跨车道分支，
+        # 预筛前提不成立：这些车不论预筛结果，整车交给原逐车评估。主批实测为零辆。
+        odd = plane[pv] != lane_a[pv]
+        odd_cars = set(int(q) for q in pv[odd])
+        keep = ~rej & ~odd
+        if _MOBIL_VEC:
+            approved.extend(_mobil_eval_pairs_fast(
+                pv[keep], pc[keep], nl[keep], nf[keep], lane_a, plane, ppos, plen, ordrs,
+                x, v, params, v0_arr))
+            eval_cars = odd_cars
+        else:
+            eval_cars = set(int(q) for q in pv[keep]) | odd_cars
+        for veh_id in eval_cars:
+            dec = Mo.decide_vehicle_lane_change(
+                veh_id=veh_id, t=t, x=x, v=v, lane=lane, n_lanes=n_lanes, lane_index=idx,
+                lc_active=lc_active, cooldown_until=cooldown_until, params=params, v0_arr=v0_arr,
+                last_from_lane=last_from_lane, last_lc_start=last_lc_start, period=period,
+            )
+            if dec is not None and dec.approved:
+                approved.append(dec)
     approved.sort(key=lambda d: (-float(x[d.veh_id]), d.veh_id))
 
     decisions = []
