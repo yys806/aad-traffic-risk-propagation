@@ -302,7 +302,7 @@ def _hdm_accel_for_leaders(
 def car_accels_multilane(
     k, hist_x, hist_v, hist_a, N, n_a, Tp, dt, noise, ws, wv, rng, e, sq, bmax_arr,
     lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), v0_arr=None,
-    period=None
+    period=None, _no_fast=False
 ):
     """第 k 步多车道各车加速度（未限幅）。
 
@@ -310,7 +310,14 @@ def car_accels_multilane(
     - 换道过渡期内，同时受原车道前车与目标车道前车约束，取二者加速度最小值，
       确保纵向加速度全程连续且不碰撞。
     - enable_lane_change=False 且全车在同车道时，与 hdm_core_v2.car_accels 逐位相同。
+    - AAD_FAST（默认）：走 hdm_fast 的逐位等价向量化实现；AAD_FAST=0 或 _no_fast=True 走下面原实现。
     """
+    if _FAST and not _no_fast:
+        import hdm_fast as _hf
+        return _hf.car_accels_multilane_fast(
+            k, hist_x, hist_v, hist_a, N, n_a, Tp, dt, noise, ws, wv, rng, e, sq, bmax_arr,
+            lane_index, lc_active=lc_active, lc_from=lc_from, lc_to=lc_to,
+            fixed_vehicles=fixed_vehicles, v0_arr=v0_arr, period=period, _orig=_car_accels_orig)
     new_acc = np.zeros(N)
     dly = Tp / dt
     n_int = np.floor(dly).astype(int)
@@ -361,6 +368,11 @@ def car_accels_multilane(
             )
             new_acc[i] = min(acc_orig, acc_tgt)
     return new_acc
+
+
+def _car_accels_orig(*args, **kw):
+    """原实现入口（供快速路径回退与影子对拍）。"""
+    return car_accels_multilane(*args, _no_fast=True, **kw)
 
 
 # ---------------- 单帧风险计算（M4） ----------------
