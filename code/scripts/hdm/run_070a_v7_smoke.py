@@ -249,6 +249,45 @@ class ControllerHook:
             self.ctl.register_vehicle(st)
         return st
 
+    def _batch_passive(self, a_hdm_row, a_exec, u_cmd_row, a_msg_row):
+        """perf（AAD_FAST）：无活动消息的非固定车批量走「请求-直通安全-执行」，返回其余车号。
+
+        前提（_batch_exec_ok 保证）：apply_safety 为直通且不读 lead、request_control 与
+        Executor.apply 为原实现、执行器纯延迟步数为 0。此时对无活动消息的车：
+          request_control → (u_cmd=a_hdm, a_msg=inf, active=False, record=None)，
+          直通安全 u_safe=float(u_cmd)，不触发改写/不可避撞计数，
+          执行 a_exec = clip(a_prev + (u_safe - a_prev)·alpha)，u_safe_previous = u_safe。
+        各车只改自己的状态，与原逐车循环逐位一致；其余车仍按原循环逐车处理（顺序不变）。
+        """
+        ctl = self.ctl
+        active = ctl._active
+        sts = self._fast_states
+        fixed = self.fixed_vehicles
+        batch, rest = [], []
+        for vid in range(self.n_veh):
+            if vid in fixed or active.get(vid):
+                rest.append(vid)
+            else:
+                batch.append(vid)
+        if not batch:
+            return rest
+        b = np.asarray(batch, dtype=np.int64)
+        u = a_hdm_row[b]
+        u_cmd_row[b] = u
+        a_msg_row[b] = np.inf
+        cfg = ctl.config
+        alpha = cfg.dt / cfg.T_act
+        a_prev = np.array([sts[i].a_exec for i in batch], dtype=float)
+        a_new = np.clip(a_prev + (u - a_prev) * alpha, cfg.a_min, cfg.a_max)
+        a_exec[b] = a_new
+        for i, an, uu in zip(batch, a_new.tolist(), u.tolist()):
+            st = sts[i]
+            st.a_exec = an
+            st.u_safe_previous = uu
+            if st.active_message_ids:
+                st.active_message_ids = []
+        return rest
+
     def _stricter_lead(self, vid, lane_index, lc_active, lc_from, lc_to):
         """换道过渡期同时看原车道与目标车道前车，取更近的那辆。"""
         cands = []
@@ -273,12 +312,25 @@ class ControllerHook:
 
         # ---- 第一步：把本帧状态原地写进复用的 VehicleState ----
         # 源车也要写（安全层要读它的真实位置与速度），只是不让它进控制器
-        for vid in range(self.n_veh):
-            st = self._state(vid)
-            st.x_v = float(x[vid])
-            st.v_v = float(v[vid])
-            st.a_hdm = float(a_hdm[vid])
-            a_hdm_row[vid] = st.a_hdm
+        if _FAST:
+            # perf：同一批 VehicleState 对象，按车号顺序原地写入（tolist 的元素即 float(x[vid])）
+            _sts = getattr(self, "_fast_states", None)
+            if _sts is None or len(_sts) != self.n_veh:
+                _sts = [self._state(vid) for vid in range(self.n_veh)]
+                self._fast_states = _sts
+            for st, _xv, _vv, _av in zip(_sts, np.asarray(x, dtype=float).tolist(), np.asarray(v, dtype=float).tolist(),
+                                       np.asarray(a_hdm, dtype=float).tolist()):
+                st.x_v = _xv
+                st.v_v = _vv
+                st.a_hdm = _av
+            a_hdm_row[:] = a_hdm
+        else:
+            for vid in range(self.n_veh):
+                st = self._state(vid)
+                st.x_v = float(x[vid])
+                st.v_v = float(v[vid])
+                st.a_hdm = float(a_hdm[vid])
+                a_hdm_row[vid] = st.a_hdm
 
         # ---- r21 缺陷二探针：Edie 队内空间平均速度（与 msg_mode 无关，无消息臂也算）----
         if 100.0 <= t < 150.0 and self.period:
@@ -582,7 +634,10 @@ class ControllerHook:
 
         # ---- 第三步：逐车请求-安全-执行 ----
         _skip_lead = _FAST and _safety_ignores_lead(self.ctl)
-        for vid in range(self.n_veh):
+        _ids = range(self.n_veh)
+        if _skip_lead and _batch_exec_ok(self.ctl):
+            _ids = self._batch_passive(a_hdm_row, a_exec, u_cmd_row, a_msg_row)
+        for vid in _ids:
             if vid in self.fixed_vehicles:
                 a_exec[vid] = float(a_hdm[vid])     # 固定车 a_hdm 恒为 0
                 continue
@@ -707,6 +762,34 @@ class ControllerHook:
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             eta=float(_eta), kind="lc"))
         return a_exec
+
+
+_ORIG_REQUEST_CONTROL = C.ControllerV7.request_control
+_ORIG_EXECUTOR_APPLY = C.Executor.apply
+_ORIG_EXECUTE = C.ControllerV7.execute
+_ORIG_EXPIRE = C.ControllerV7._expire_active
+
+
+def _batch_exec_ok(ctl) -> bool:
+    """批量执行路径的前提：请求/执行均为原实现、执行器无纯延迟（队列恒空）。"""
+    import math as _m
+    if "request_control" in ctl.__dict__ or type(ctl).request_control is not _ORIG_REQUEST_CONTROL:
+        return False
+    if "execute" in ctl.__dict__ or type(ctl).execute is not _ORIG_EXECUTE:
+        return False
+    if "_expire_active" in ctl.__dict__ or type(ctl)._expire_active is not _ORIG_EXPIRE:
+        return False
+    # 安全层必须声明为纯直通（u_safe = float(u_cmd)，不读 lead、不改记录）
+    fn = ctl.__dict__.get("apply_safety") or getattr(type(ctl), "apply_safety", None)
+    if not getattr(fn, "_aad_passthrough", False):
+        return False
+    ex = ctl.executor
+    if "apply" in ex.__dict__ or type(ex).apply is not _ORIG_EXECUTOR_APPLY:
+        return False
+    cfg = ctl.config
+    if not (cfg.delta_a >= 0.0):          # 直通时 u_safe < u_cmd - delta_a 恒假的前提
+        return False
+    return max(0, int(_m.ceil(cfg.tau_act / cfg.dt))) == 0
 
 
 def _safety_ignores_lead(ctl) -> bool:

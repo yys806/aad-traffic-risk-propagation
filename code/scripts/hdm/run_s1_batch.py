@@ -135,6 +135,8 @@ def _patch_controller():
         min_predicted_gap=float("nan"), reason=None)
     # perf：声明本直通实现不读 lead，ControllerHook 据此跳过 _stricter_lead（逐位等价）
     _passthrough._aad_ignores_lead = True
+    # perf：声明本实现为纯直通（u_safe = float(u_cmd)），ControllerHook 据此批量执行无消息车
+    _passthrough._aad_passthrough = True
     C.ControllerV7.apply_safety = _passthrough
     return MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
 
