@@ -1,0 +1,1121 @@
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+% Working manuscript layout: two columns for internal reading.
+% References are kept inside this file, as required by Nature Communications
+% (the reference list from the .bbl is pasted into the manuscript and the
+% \bibliography and \bibliographystyle commands are removed).
+% For the submission version, switch to single column with double spacing.
+
+\usepackage[
+  top=1.8cm,
+  bottom=1.8cm,
+  left=1.65cm,
+  right=1.65cm,
+  columnsep=0.72cm
+]{geometry}
+
+\usepackage{amsmath,amssymb,bm,bbm}
+\usepackage{graphicx}
+\usepackage[numbers,super,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fontspec}
+\usepackage{setspace}
+
+\setmainfont{TeX Gyre Termes}
+
+\pagestyle{plain}
+
+\graphicspath{{figures/}}
+
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+\raggedbottom
+\setlength{\emergencystretch}{2em}
+
+\title{Information-mediated action at a distance in traffic risk propagation}
+\author{Yaoshen Yu}
+\date{}
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% 摘要在主要结果冻结后写入。
+\end{abstract}
+
+\section*{Introduction}
+Transportation systems are becoming increasingly connected and intelligent, transforming how traffic information is acquired, shared, and used to guide vehicle behaviour. A central challenge in these systems is traffic safety, as disturbances such as sudden braking, speed fluctuations, and congestion can create hazardous driving conditions and increase the risk of collisions. These risks are not necessarily confined to where they originate, as disturbances can propagate through successive vehicle interactions and traffic waves, progressively affecting vehicles across space and time~\cite{saberi2020contagion,duan2023bottlenecks}. Traditionally, such risk propagation has been mediated primarily by physical traffic interactions (e.g., successive braking responses among neighbouring vehicles and the propagation of traffic waves). However, increasing connectivity introduces a distinct pathway through which information about traffic disturbances can travel independently of, and potentially much faster than, their physical effects, whereas stop-and-go waves propagate upstream at only about 20~km/h~\cite{sugiyama2008jam}. In particular, through vehicle--infrastructure cooperation and connected-vehicle systems, vehicles can become aware of distant hazards and adjust their behaviour before the associated physical disturbances reach them~\cite{peng2026beyond}. This separation in propagation pathways and timing raises a fundamental question: \textit{Can information about a remote traffic disturbance alter collision risk in a distant region before the disturbance itself physically reaches that region?}
+%总起，针对现有的现象，提出问题
+
+The possibility that traffic risk can be influenced by both physical disturbances and remotely transmitted information builds on several lines of research investigating how traffic conditions and risks evolve across space. Specifically, at the vehicle level, previous studies have shown that collision risk can accumulate and propagate as changes in driving behaviour trigger successive physical interactions among neighbouring vehicles~\cite{luo2026crm}. Beyond these local interactions, nonlocal traffic-flow models have demonstrated how vehicles can respond to traffic conditions farther ahead, rather than relying solely on information from their immediate neighbours~\cite{sun2020lookahead,huang2022nonlocal}. More recently, connected and automated transportation technologies have extended this capability by enabling vehicles to acquire information from distant locations through communication networks and incorporate it into their control decisions~\cite{peng2026beyond,wang2019infoflow}. However, the effectiveness of such communication-assisted control depends on factors such as transmission delays, link reliability, and changing network connectivity, which can influence vehicle stability and safety~\cite{wang2025delays,razzaghpour2023controlaware,wang2024topology}. Collectively, these studies have advanced the understanding of physical risk propagation and the role of nonlocal information in vehicle behaviour and control. Nevertheless, \textit{whether information associated with a specific remote traffic hazard can independently produce an attributable change in collision risk in a distant region remains unclear}. Establishing this causal relationship between remote risk information and changes in collision risk in distant traffic regions could open new opportunities for anticipating and mitigating traffic hazards before their physical effects reach vulnerable vehicles. Doing so is challenging, however, because changes in risk across spatially separated regions may result not only from information exchange but also from physical traffic propagation, shared traffic conditions, and other interacting factors, such as variations in traffic density, vehicle speeds, and driver behaviour.
+%现有研究，已经研究了局部和非局部的相关作用，但是我们现在这个问题比较困难，因为可能会有干扰
+
+A key difficulty in establishing this causal relationship is distinguishing the effects of remote risk information from other mechanisms that can produce changes in traffic risk at distant locations. For instance, risk-graph and spatiotemporal association methods can reveal relationships between traffic risks across different regions~\cite{wang2024conflict}, but these relationships do not necessarily establish whether information exchange causes the observed changes. Similarly, although nonlocal traffic-flow models allow vehicles to respond to traffic conditions beyond their immediate surroundings~\cite{sun2020lookahead,huang2022nonlocal}, they typically incorporate these conditions directly into vehicle dynamics without explicitly accounting for how information about a hazard is generated, transmitted, delivered, and adopted. Even when information is successfully delivered, it may not be incorporated into a vehicle's control decisions or lead to an actual behavioural response~\cite{bliss2003alarm}. Moreover, spatial separation between two traffic regions does not necessarily eliminate physical interactions, as disturbances can still propagate through successive vehicle responses and traffic waves. Consequently, observing a change in risk at a distant location, even in the presence of a communication link, is insufficient to establish that remote information caused that change. The central challenge is therefore to determine whether traceable information about a specified distant traffic hazard can be adopted by target vehicles and thereby alter their behaviour and collision risk before ordinary physical propagation from the same source event affects the target region, and whether the resulting changes can be attributed to that information rather than to other traffic interactions or shared traffic conditions.
+%现有的关键难点，怎么区分我们的效应和其他的干扰，然后分辨这些归因关系
+
+To investigate whether remote information can alter risk at a distance, we hypothesise that traceable information tied to a specified source-risk event, once adopted by target-vehicle controllers, can alter vehicle behaviour and regional risk in a spatially separated target region before ordinary physical propagation from the same source event is independently observed to affect risk formation there. We refer to this hypothesised effect as \textit{information-mediated action at a distance in traffic risk propagation}, whereby information transmitted between spatially separated regions influences traffic risk through controller adoption and subsequent vehicle responses, without requiring the original disturbance itself to propagate physically to the target region. The phrase draws on the wording of \textit{action at a distance} associated with quantum nonlocality but is used here only descriptively: unlike quantum nonlocality, the considered effect relies on conventional information transmission and subsequent vehicle responses, rather than quantum entanglement or instantaneous interactions. To test this hypothesis while addressing these challenges of causal attribution, we distinguish between the physical traffic network, through which disturbances propagate via vehicle interactions, and the information network, through which this information reaches target-vehicle controllers. Building on this distinction, we develop a controlled counterfactual framework that separates the application of a source-risk treatment from the availability of the information channel, allowing us to estimate the effect of a specified remote-information policy on regional risk in the target region. To establish whether the observed risk changes can be attributed to the specified information, we trace the complete pathway from the source-risk event through message generation, transmission, delivery, and adoption, including any validity checks applied to the message, to actual vehicle responses and subsequent changes in regional risk. Here, adoption means that the message is actually included in a specific controller decision input, rather than merely received or delivered. Finally, we examine whether these information-induced behavioural responses occur before the earliest target-region responses attributable to ordinary physical propagation from the same source event, and whether the associated changes in regional risk emerge within a pre-specified early evaluation window before that propagation influences risk formation there.
+%提出我们的理论：类超距作用，并且说明我们对消息这些的定义
+
+Our study follows a two-stage framework that progresses from identifying the information-mediated effect defined above to exploring its potential applications in vehicle control.
+%两阶段设计
+
+\noindent
+\textit{Stage I.} We first consider two traffic regions that are physically disconnected but remain connected through the information network. Under these conditions, traffic disturbances originating in one region cannot physically propagate to the other, whereas information about these disturbances can still be transmitted between them. This allows us to investigate whether remote risk information can independently change vehicle behaviour and regional risk in the target region, without interference from physical disturbances originating in the source region. To estimate this effect, we compare the four cells of a $2\times2$ design that crosses the source-risk treatment (whether a traffic hazard is experimentally induced in the source region) with the information channel (open or closed), and trace the complete message lifecycle and, for adopted messages, the vehicle responses that follow under matched experimental conditions. Next, we restore physical connectivity between the regions to examine whether the information-mediated effect persists when both physical disturbances and information can propagate between them. With physical connectivity restored, we also investigate whether vehicles respond to the remote risk information before they are affected by the physical disturbance originating from the same source event. To further determine whether these changes precede ordinary physical propagation into the target region, we evaluate regional risk within the pre-specified early evaluation window. Finally, we examine the robustness and limitations of the effect under different traffic and communication conditions. We complement these experiments with real-world trajectory data to assess the plausibility of the simulated traffic conditions and risk measurements, and communication data to determine which stages of the information-transmission process can be directly observed in practice.
+%第一阶段，四格实验，以及核心证明
+
+\noindent
+\textit{Stage II.} Building on the evidence from \textit{Stage I}, we investigate whether the identified remote risk information can be incorporated into safety-constrained vehicle control to improve traffic safety while accounting for potential trade-offs with traffic efficiency and ride comfort.
+%第二阶段：基于风险的控制
+
+\section*{Results}
+\subsection*{Effects of remote risk information under physically isolated conditions}
+
+\subsection*{Attribution and pathways of specified remote risk-information effects}
+
+\subsection*{Remote risk-information effects and response timing under physically connected conditions}
+
+\subsection*{Applicability and failure boundaries of information-mediated action at a distance}
+
+\subsection*{Safety-constrained control using remote risk information}
+
+\section*{Discussion}
+
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1.png}
+    \setlength{\abovecaptionskip}{0pt}
+    \caption{Overall framework for studying information-mediated action at a distance in traffic-risk propagation.
+    \textbf{a:} A road region is defined by one or more road segments, a lane subset, and a longitudinal interval, illustrated by single-road, merging, and intersection layouts. 
+    \textbf{b:} Physically isolated and connected source--target configurations: the former blocks ordinary physical propagation, whereas the latter allows it alongside explicit information propagation. 
+    \textbf{c:} Three evidence requirements: \textit{Effect}, a change in target-region risk when specified remote risk information is available; \textit{Attribution}, a traceable pathway from the source event through message generation, delivery, and adoption to vehicle response; and \textit{Temporal precedence}, an information-driven response occurring no later than the first physical response in the target region. 
+    \textbf{d:} Two-stage design: \textit{Stage I} identifies and bounds the effect; conditional on supporting Stage I evidence, \textit{Stage II} evaluates information-aware control and its safety, efficiency, and comfort trade-offs.}
+    \label{fig:study_framework}
+\end{figure*}
+% 这里图片下面有白色留白，所以整个图和图注之间有间隔，后续想办法处理
+
+\section*{Methods}
+
+\subsection*{Study design and methodological overview}
+%研究设计与实验框架
+This study investigates whether explicitly communicated risk information can alter traffic risk across spatially separated regions. The core experiments focus on longitudinal car-following scenarios, where \textit{risk} refers to collision risk arising from vehicle-following interactions. %定义源区域，目标区域，以及风险研究的场景
+To distinguish the region where risk originates from the region where information-mediated effects are evaluated, we define a source region, $\mathcal R^{\mathsf{src}}$, where the treatment is applied and source-risk events are identified, and a target region, $\mathcal R^{\mathsf{tgt}}$, where the effects of remote risk information are evaluated. Once an event satisfying the pre-specified identification criteria is detected in $\mathcal R^{\mathsf{src}}$, traceable risk information tied to that event can be transmitted to $\mathcal R^{\mathsf{tgt}}$ through an explicit information channel and, once adopted by target vehicles, incorporated into their decision-making processes. The primary objective is to determine whether such remote risk information can induce vehicle responses in the target region before physical disturbances from the source event reach it, and whether these responses alter regional risk in $\mathcal R^{\mathsf{tgt}}$.
+
+%图一的源区域和目标区域的两种：物理和信息传播
+Within this framework, illustrated in Fig.~\ref{fig:study_framework}, the source region can influence the target region through two distinct pathways. (i) Physical propagation operates through traffic dynamics, such as vehicle interactions and traffic waves, which reach the target region through successive interactions along connected roads. (ii) Information propagation enables source-risk information to reach target vehicles through the information network, allowing it to enter their decision-making processes, potentially before physical influence from the same source event arrives. Because these pathways can coexist, spatial separation alone cannot rule out physical propagation; we therefore manipulate physical connectivity and the information channel independently, which allows us to distinguish the effects of remote risk information from those of ordinary physical propagation.
+
+\paragraph{Three evidential requirements.}
+%核心效应必须满足的三类关系
+Three complementary forms of evidence are required to establish \textit{information-mediated action at a distance} in traffic-risk propagation (Fig.~\ref{fig:study_framework}c). \textit{Effect}: relative to the corresponding counterfactual conditions, specified remote risk information must produce an incremental change in the aggregate risk of the target region. \textit{Attribution}: this change must be traceable through the sequence from the source-risk event to message generation, transmission and delivery, target-vehicle adoption, actual vehicle response, and the resulting change in target-region risk, while ruling out explanations arising solely from opening the information channel, shared traffic conditions, or other major alternative mechanisms. \textit{Temporal precedence}: at the behavioural level, the actual target-vehicle response induced by the specified information must occur no later than the earliest attributable response in the target region caused by ordinary physical propagation from the same source-risk event; at the risk-outcome level, the target-region risk effect associated with the specified information should also emerge within a pre-specified early evaluation window unaffected by ordinary physical propagation from the source event. These three forms of evidence serve distinct roles, and none is sufficient on its own to establish information-mediated action at a distance.
+
+\paragraph{A two-stage design with matched counterfactual units.}
+%介绍实验单元，四格实验X物理隔离实验（解决前两个证据）/物理连通实验（解决时间先行性）+稍微提了一点StageII
+This study adopts a two-stage design (Fig.~\ref{fig:study_framework}d). \textit{Stage I} determines whether specified remote risk information produces an attributable effect on target-region risk that precedes ordinary physical propagation, rather than optimising control performance. We index experimental units by $\omega$; each unit is a matched set of four counterfactual runs that combine two experimental factors: whether a source-risk treatment is applied and whether the information channel is open. These four conditions are $(0,0)$, with neither the source-risk treatment nor the information channel active; $(0,1)$, with only the information channel open; $(1,0)$, with only the source-risk treatment applied; and $(1,1)$, with both active. The four runs are conducted under the same pre-specified traffic scenario and stochastic conditions, and all experimental conditions and baseline control logic other than the manipulated factors are held fixed according to the pre-specified protocol. The physically isolated setting therefore provides the core identification of \textit{Effect} and \textit{Attribution}, whereas the physically connected setting enables \textit{Effect}, \textit{Attribution}, and \textit{Temporal precedence} to be jointly evaluated within the same experimental framework, using the same four experimental conditions, risk measures, and attribution criteria; it also allows us to examine the conditions under which the effect persists or fails across different traffic and communication conditions. Within the $(1,1)$ condition, where both the source-risk treatment and the information channel are active, we further compare the timing of the actual target-region responses induced by the information and physical pathways. Only if the core \textit{Stage I} evidence satisfies the pre-specified criteria does the study proceed to \textit{Stage II}, which examines how remote risk information can be incorporated into vehicle control under pre-specified safety constraints and evaluates the resulting trade-offs among target-region risk, traffic efficiency, and ride comfort. \textit{Stage II} therefore assesses the practical utility of the identified information effect, without replacing the causal evidence established in \textit{Stage I}.
+
+% 真实数据和可控仿真器的各自的职责
+The following subsections describe these components in turn: data sources and simulation platform; traffic risk measurement and source-risk event identification; physical and information propagation; the \textit{Stage I} identification strategy; the \textit{Stage II} control formulation; calibration, validation and the \textit{Protocol Lock}; and the statistical analysis. The available real-world data allow only part of the information-action pathway to be observed directly, and the remaining stages are specified explicitly in simulation (see Data sources and simulation platform).
+
+\subsection*{Data sources and simulation platform}
+%数据来源与仿真环境
+
+Real-world traffic data and controlled simulation serve distinct and complementary roles. Real-world trajectory data calibrate traffic-risk measures and bound the range of simulated vehicle motion, whereas real-world communication data establish which stages of the communication process can be observed directly. Because these datasets do not jointly capture source-risk events, complete message lifecycles, information adoption, actual vehicle responses, and the resulting changes in target-region risk, they cannot by themselves establish the information-mediated causal chain. Controlled simulation therefore supplies the counterfactual conditions that observational data cannot provide, including applying or withholding the source-risk treatment, opening and closing the information channel, and physically isolated or physically connected configurations; these conditions form the basis for \textit{Stage I} identification and for the subsequent \textit{Stage II} control experiments.
+% 真实数据和可控仿真器的各自的职责
+
+This study uses three complementary real-world traffic datasets
+alongside a controllable microscopic traffic-simulation platform. The NGSIM vehicle-trajectory data~\cite{ngsim2016dataset,coifman2017ngsim} calibrate the longitudinal car-following risk measures and characterise the corresponding traffic conditions; the pNEUMA urban traffic trajectory data~\cite{barmpounakis2020pneuma,pneuma2024dataset} provide complementary information on vehicle kinematics and vehicle-type distributions in urban traffic; the SPMD connected-vehicle data~\cite{spmd2014dataset} identify which aspects of the communication process can be observed directly and where the corresponding evidential limits lie; and the SUMO microscopic traffic-simulation platform~\cite{lopez2018sumo} constructs the controlled experimental conditions. The datasets are not combined into a single closed-loop experiment: each is used within its own observational scope, as summarised with its variables, purposes and evidential limits in Supplementary Table~S1.
+%总领介绍三个数据集的数据，职责，以及SUMO仿真器的职责
+
+\paragraph{Empirical trajectory data.}
+%介绍第一个数据集NGSIM，主要是提取前后车关系状态对，这里提出了前后车关系的合格的规则
+The NGSIM vehicle-trajectory dataset provides the empirical basis for longitudinal car-following risk measurement, based on the US-101 and Lankershim Boulevard trajectories~\cite{ngsim2016dataset,coifman2017ngsim}. For each vehicle state with a valid leader record, the leader is matched at the same time step and the longitudinal car-following state is reconstructed from inter-vehicle spacing, leader length and the two vehicle speeds. Only states in which the leader can be reliably matched, the net longitudinal gap is positive and the follower is closing on the leader enter the car-following risk measurement; states in which the leader cannot be matched, the spacing is invalid or no closing motion is present are classified as not measurable, invalid or not applicable, respectively, and are excluded from the calibration sample rather than entered as zero-risk observations. The resulting states characterise the empirical ranges of the longitudinal risk indicators and of the variables used in event identification, which inform the calibration of the risk-measurement rules, the event-identification conditions and the range of simulated traffic states. Field definitions, unit conversion and preprocessing steps are given in Supplementary Methods, Section 1.
+
+%引出第二个数据集pNEUMA
+To complement the NGSIM data, pNEUMA characterises the empirical ranges of vehicle motion and vehicle-type composition in urban traffic~\cite{barmpounakis2020pneuma,pneuma2024dataset}. Unlike NGSIM, it is not used to reconstruct leader--follower relationships, compute car-following risk indicators or identify risk events. Together with the NGSIM car-following states, these ranges assess the plausibility of simulated parameters and traffic states and reduce reliance on a single dataset when defining the operating range of the simulation. Variable extraction is described in Supplementary Methods, Section 1.
+
+\paragraph{Connected-vehicle data and observability limits.}
+%本段指出了SPMD数据包含的内容，我们期望用它做什么，以及他的局限
+The SPMD dataset~\cite{spmd2014dataset} is used to examine which aspects of connected-vehicle communication can be observed directly in real-world data. We use the RV\_RX records, which report remote vehicle states received by equipped vehicles during operation; a vehicle--device trip is the basic analysis unit, and observations of the same remote vehicle are examined for temporal continuity. Three limitations follow from the record structure. An individual RV\_RX record is a single observation of a remote vehicle's state rather than an individual message whose generation, transmission and reception can be traced; a temporal gap between consecutive observations cannot be interpreted as packet loss; and no validated field records whether received information was adopted by the vehicle controller. Accordingly, RV\_RX is not used to estimate message-level latency, packet-loss rates or information adoption, nor to identify the causal effect of remote risk information, but to establish which aspects of real-world communication are directly observable and which require explicit assumptions or predefined parameters in the simulation. Fields and time base are listed in Supplementary Methods, Section 1.
+
+\paragraph{Simulation platform.}
+%介绍SUMO仿真环境，可以搭建各种可靠的环境，控制四格实验，以及物理连通和物理隔离两种环境
+SUMO~\cite{lopez2018sumo} constructs the controlled traffic environment required for the core counterfactual identification and the subsequent control experiments. Within each pre-specified experimental scenario, the source-risk treatment and the state of the information channel are manipulated separately while all other factors are held fixed, and physically isolated or physically connected configurations are set between the source and target regions. Vehicle states, control inputs, message lifecycles, actual vehicle responses and risk changes are recorded over time, providing the records required for all \textit{Stage I} and \textit{Stage II} analyses. The ranges of simulated traffic states and vehicle motion are informed by the empirical distributions observed in NGSIM and pNEUMA, whereas SPMD establishes which aspects of the communication process are directly supported by observation. Communication parameters and adoption processes that cannot be identified from the available data are specified explicitly as simulation conditions rather than treated as empirically calibrated quantities.
+
+\subsection*{Traffic risk measurement and source-risk event identification}
+%风险测量与源风险事件
+\paragraph{Interaction-level risk measurement.}
+The basic unit of traffic-risk measurement is the relative state of an interacting vehicle pair, rather than the state of a single vehicle considered in isolation. For a vehicle $v$, let $v'$ denote the vehicle with which it forms a direct longitudinal car-following relationship. In the core longitudinal setting considered here, $v'$ is the leader and $v$ is the follower, and $v'\rightarrow v$ denotes this ordered leader--follower pair, with $v$ as the vehicle whose risk is being evaluated. These roles are specific to the car-following pair. The notation specifies roles and the direction of risk evaluation, and does not imply that risk is generated solely by the leader: the longitudinal collision risk considered here is determined by the relative motion of the two vehicles. Risk quantities are therefore evaluated at the vehicle-pair level and then aggregated to the individual-vehicle and target-region levels. Furthermore, we distinguish between a risk value, a risk event, and an actual crash. A risk value is the continuously varying level of danger associated with a given traffic state, a risk event is a discrete event extracted from a continuous risk trajectory using specified criteria, and a crash is a possible traffic outcome; the three concepts are kept distinct ($\text{risk value}\neq\text{risk event}\neq\text{crash}$), and continuous risk measurement and source-risk event identification are treated as separate processes.
+%定义前后车关系对，风险的方向，风险值/风险事件/实际碰撞 的关系，把风险测量和源风险事件分开考虑步骤
+
+For an ordered longitudinal leader--follower pair $v'\rightarrow v$, let $g_t^{(v'\rightarrow v)}$ denote the net longitudinal gap between the leader $v'$ and the follower $v$ at time $t$, reflecting the distance from the rear of the leader to the front of the follower along the direction of travel. Let $u_{v,t}$ and $u_{v',t}$ denote the longitudinal speeds of the follower $v$ and leader $v'$, respectively. The closing speed of the follower relative to the leader is defined as
+\begin{equation}
+\Delta u_t^{(v'\rightarrow v)}
+=
+u_{v,t}-u_{v',t}.
+\end{equation}
+When $\Delta u_t^{(v'\rightarrow v)}>0$, the inter-vehicle gap is closing, that is, the follower is approaching the leader. Such closing motion may result from acceleration of the follower, deceleration of the leader, or both; the risk measure therefore reflects the relative kinematic state of the pair rather than attributing risk to either vehicle alone. For states in which the leader can be reliably matched (the corresponding leader is identified in the trajectory data at the same time step as the follower), the net longitudinal gap is positive, and the closing speed is positive, we calculate the \underline{t}ime \underline{t}o \underline{c}ollision (TTC) and the \underline{d}eceleration \underline{r}ate to \underline{a}void a \underline{c}rash (DRAC) as
+\begin{equation}
+\mathrm{TTC}_t^{(v'\rightarrow v)}
+=
+\frac{g_t^{(v'\rightarrow v)}}{\Delta u_t^{(v'\rightarrow v)}},
+\end{equation}
+\begin{equation}
+\mathrm{DRAC}_t^{(v'\rightarrow v)}
+=
+\frac{\left(\Delta u_t^{(v'\rightarrow v)}\right)^2}{2g_t^{(v'\rightarrow v)}}.
+\end{equation}
+A smaller TTC indicates a shorter time remaining until a potential collision if the current relative speeds remain unchanged, whereas a larger DRAC indicates stronger deceleration needed to avoid a collision. States in which the leader cannot be matched, or in which required inputs are missing, are classified as not measurable; states with a non-positive net gap are classified as invalid; and states with a valid leader but no closing motion, or with an independently verified absence of a leader, are classified as not applicable. The three states are handled differently in the aggregation, as specified below.
+%定义对于车辆对的一些指标，比如净纵向间距，速度，闭合速度，TTC，DRAC，以及各种前后车关系的标识
+
+%Protocol Lock的定义，但是要注意Protocol Lock 不能代替具体的数学定义，需要处理。
+
+We refer to the pre-specified set of risk-measurement, event-identification, and analysis rules that must be fixed before formal \textit{Stage I} experiments as the \textit{Protocol Lock}. These rules are not adjusted in response to the experimental outcomes.
+
+For valid, reliably observed closing interactions, the instantaneous interaction-risk measure is obtained from the TTC using a pre-specified mapping, as
+\[
+\rho_t^{(v'\rightarrow v)}
+=
+\exp\left(-\frac{\mathrm{TTC}_t^{(v'\rightarrow v)}}{\tau}\right),
+\qquad
+\tau = 15.36\,\mathrm{s},
+\]
+where $\tau=15.36\,\mathrm{s}$ is the time-weighted median of the reliably observed closing TTCs in the NGSIM trajectory data, and larger values of $\rho$ indicate more hazardous traffic states. DRAC is retained as a supplementary kinematic indicator and is not combined into this mapping: it is unbounded above and is not truncated, whereas the mapping requires a bounded $[0,1]$ measure. The event-identification threshold is not used to truncate this continuous measure. In the core longitudinal setting, the instantaneous risk of vehicle $v$ at time $t$ is given by $\rho_{v,t}=\rho_t^{(v'\rightarrow v)}$ whenever the corresponding interaction is valid, so that $\rho_{v,t}\in[0,1]$.
+%提出风险映射pho，并且给出使用TTC而不使用DRAC
+
+\paragraph{Vehicle-level and target-region aggregation.}
+Let $c\in\{(0,0),(0,1),(1,0),(1,1)\}$ index the four counterfactual conditions within matched experimental unit $\omega$, where the two entries indicate, respectively, whether the source-risk treatment is applied and whether the information channel is open. For each target vehicle $v$, let $s_{v,\omega,c}(t)$ denote the status of the vehicle at time $t$, which records both whether the vehicle is reliably inside the target region and whether its interaction is valid; the statuses $\mathsf{out}$, $\mathsf{valid}$ and $\mathsf{na}$ denote, respectively, a state reliably outside the target region, a state reliably inside the target region with a valid interaction, and a state reliably inside the target region but not applicable. The contribution of vehicle $v$ to target-region risk is bounded by $b_{v,\omega,c}^{\mathsf L}(t)$ and $b_{v,\omega,c}^{\mathsf U}(t)$, defined as
+\[
+\left(b_{v,\omega,c}^{\mathsf L}(t),\,b_{v,\omega,c}^{\mathsf U}(t)\right)
+=
+\begin{cases}
+(0,0), & s_{v,\omega,c}(t)=\mathsf{out},\\
+(\rho_{v,t},\rho_{v,t}), & s_{v,\omega,c}(t)=\mathsf{valid},\\
+(0,0), & s_{v,\omega,c}(t)=\mathsf{na},\\
+(0,1), & \text{otherwise}.
+\end{cases}
+\]
+A not-applicable state requires reliable evidence of no closing motion or an independently verified absence of a leader; an unmatched or unobserved leader alone does not qualify and is treated as not measurable. All other statuses, including invalid and not measurable states as well as unknown spatial membership or unreliable measurements, retain the bounds $[0,1]$ rather than being treated as zero-risk observations.
+%定义 “瞬时贡献的上下界”
+
+For each target vehicle, the lower and upper vehicle-level risks are obtained by averaging these contributions over a pre-specified evaluation window $W_\omega$ of duration $L_\omega=|W_\omega|$. The window $W_\omega$ denotes whichever of the three windows defined in \textit{Stage I} is being evaluated---the pre-information reference window, the core outcome window, or the early risk-evaluation window---and the same symbol is used throughout so that the aggregation rule does not have to be restated. The response-observation window, within which both response times are measured and which sets their common right-censoring time, is defined with the other windows in \textit{Stage I}:
+\[
+\begin{aligned}
+R_{v,\omega,c}^{\mathsf L}
+&=
+\frac{1}{L_\omega}
+\int_{W_\omega}
+b_{v,\omega,c}^{\mathsf L}(t)\,\mathrm dt,\\
+R_{v,\omega,c}^{\mathsf U}
+&=
+\frac{1}{L_\omega}
+\int_{W_\omega}
+b_{v,\omega,c}^{\mathsf U}(t)\,\mathrm dt.
+\end{aligned}
+\]
+Point contributions are assigned only over intervals between adjacent observations with verified temporal, vehicle-identity, leader-identity, lane, and spatial continuity, with the left-observation contribution held over each interval. Gaps and unobserved portions retain the bounds $[0,1]$, without interpolation or extrapolation, and the full evaluation-window duration remains the denominator.
+%整个观察窗口里，这辆车平均贡献多少，以及这个平均值能确定到什么程度
+
+Target-region risk is obtained by equally averaging vehicle-level risks over the complete, pre-treatment eligible target-vehicle set $\mathcal V_\omega^{\mathsf{tgt}}$, fixed before treatment onset and not revised according to whether a vehicle subsequently received or adopted a message, responded, or changed its risk:
+\[
+R_{\omega,c}^{\mathsf{tgt},\mathsf L}
+=
+\frac{1}{N_\omega}
+\sum_{v\in\mathcal V_\omega^{\mathsf{tgt}}}
+R_{v,\omega,c}^{\mathsf L},
+\qquad
+R_{\omega,c}^{\mathsf{tgt},\mathsf U}
+=
+\frac{1}{N_\omega}
+\sum_{v\in\mathcal V_\omega^{\mathsf{tgt}}}
+R_{v,\omega,c}^{\mathsf U},
+\]
+where $N_\omega=|\mathcal V_\omega^{\mathsf{tgt}}|$ is fixed across the four counterfactual conditions. An unobserved eligible vehicle remains in the denominator with its full-window uncertainty bounds rather than being removed, and if the completeness of the eligible population cannot be established the regional outcome is classified as unknown rather than calculated from an observed subset. Because time outside the target region contributes zero risk but remains in the denominator, a message that slowed vehicles and lengthened their stay inside the region could raise $R_{\omega,c}^{\mathsf{tgt},\mathsf L/\mathsf U}$ without any change in interaction risk; we therefore report alongside $R_{\omega,c}^{\mathsf{tgt},\mathsf L/\mathsf U}$, for each condition, the in-region time fraction---the share of the evaluation window that eligible target vehicles spent inside the target region---as an interval where spatial membership is unresolved. Because each vehicle-level and regional quantity is reported as an interval, a contrast between conditions $c$ and $c'$ is bounded by $[R^{\mathsf L}_{\omega,c}-R^{\mathsf U}_{\omega,c'},\,R^{\mathsf U}_{\omega,c}-R^{\mathsf L}_{\omega,c'}]$, with each term entering through the bound that minimises or maximises the contrast; a contrast is classified as signed only when its whole interval lies on one side of zero.
+%目标车辆整体的风险
+
+The resulting risk-measurement process follows this hierarchy:
+\[
+\begin{aligned}
+(g_t^{(v'\rightarrow v)},\Delta u_t^{(v'\rightarrow v)})
+&\rightarrow
+(\mathrm{TTC}_t^{(v'\rightarrow v)},\mathrm{DRAC}_t^{(v'\rightarrow v)}),\\
+\mathrm{TTC}_t^{(v'\rightarrow v)}
+&\rightarrow
+\rho_t^{(v'\rightarrow v)}
+\rightarrow \rho_{v,t}\\
+&\rightarrow
+b_{v,\omega,c}^{\mathsf L/\mathsf U}(t)
+\rightarrow
+R_{v,\omega,c}^{\mathsf L/\mathsf U}
+\rightarrow
+R_{\omega,c}^{\mathsf{tgt},\mathsf L/\mathsf U}.
+\end{aligned}
+\]
+
+%总结整个风险聚合的流程
+
+\paragraph{Source-risk event identification and selection.}
+For experimental unit $\omega$, the specified source-risk event that triggers the generation of remote risk information is denoted by $\eta_{\omega}^{\mathsf{src}}$. It is extracted from the continuous risk trajectory of an ordered leader--follower pair $v'\rightarrow v$ within the source region according to pre-specified event-identification rules, rather than relying on a high risk value at a single time step. These rules define the triggering indicator and its threshold, the minimum event duration, the event-entry and event-exit conditions, and the procedures for merging and deduplicating contiguous or closely spaced risk episodes. A candidate begins at the first step at which a valid closing TTC is strictly below 2.0\,s and is confirmed only once the TTC has remained strictly below this threshold for at least 0.2\,s, with consecutive observations separated by no more than 0.11\,s; it ends at the first step at which the TTC is at or above this threshold, or when consecutive admissible observations are separated by more than 0.11\,s. Observations of the same pair satisfying these conditions are merged into a single event rather than counted at each time step, and observations separated by longer gaps are not joined. Where several candidates are confirmed within one experimental unit, the first confirmed candidate after the onset of the source-risk treatment is designated as $\eta_{\omega}^{\mathsf{src}}$; later candidates do not trigger messages and are not treated as separate source-risk events. The confirmation time is therefore later than the first observation that satisfies the TTC condition, and only the confirmation time authorises message generation.
+%源风险事件的合格提取规则
+
+The experimental source-risk treatment must be distinguished from the actual formation of a source-risk event. For experimental unit $\omega$, let $t_{\omega}^{\mathsf{src\text{-}int}}$ denote the time at which the source-risk treatment begins, and let $t_{\omega}^{\mathsf{evt}}$ denote the time at which $\eta_{\omega}^{\mathsf{src}}$ is confirmed by the conditions above. These times satisfy
+\begin{equation}
+t_{\omega}^{\mathsf{src\text{-}int}}
+\le
+t_{\omega}^{\mathsf{evt}} .
+\end{equation}
+Applying the source-risk treatment therefore does not guarantee that $\eta_{\omega}^{\mathsf{src}}$ will occur; if the treatment has been applied but no qualifying event is identified within the prescribed window, the experimental unit is handled according to the pre-specified quality-control and inclusion or exclusion rules described in Calibration, validation and \textit{Protocol Lock}; the event threshold or identification criteria are not relaxed after observing subsequent outcomes in the target region.
+%源风险事件施加和正式产生的时间
+
+\paragraph{Pre-specified measurement and validity rules.}
+The risk-measurement, aggregation and event-identification rules described above, together with the analysis windows, the event entry and exit and deduplication rules, the quality-control criteria, and the eligibility rules for target vehicles and experimental units, are fixed before the formal \textit{Stage I} runs, are recorded in the \textit{Protocol Lock} with their freezing point, and are applied unchanged across all \textit{Stage I} counterfactual conditions; they are not modified in response to the magnitude, statistical significance or direction of the observed target-region effects.
+%
+
+\subsection*{Physical and information propagation}
+%物理传播、消息生命周期与时序判定
+For a specified source-risk event $\eta_{\omega}^{\mathsf{src}}$ established within experimental unit $\omega$, its subsequent influence on the target region may occur through two distinct pathways: ordinary physical propagation through car-following, merging, and other local traffic interactions, or an explicit information pathway through which risk information tied to the same source event is transmitted to target vehicles and, once adopted, enters their decision-making processes. To compare when these pathways first produce actual behavioural effects in the target region, we define two time points: (i) the earliest time at which ordinary physical propagation induces a vehicle response attributable to the source event in the target region, and (ii) the earliest time at which remote information induces such a response. Both responses must be traceable to the same specified source-risk event, so that the comparison concerns two competing pathways originating from a common source rather than unrelated traffic changes.
+%风险事件的两种传播方式，以及两种时间：物理到达并引发和信息到达并引发
+
+
+
+\paragraph{Physical interaction graph and propagation chains.}
+To describe how physical traffic disturbances propagate through successive local vehicle interactions, we represent the physical interaction structure at time $t$ as a dynamic directed graph
+\begin{equation}
+G^{\mathsf{phy}}(t)
+=
+\left(
+\mathcal V,
+E^{\mathsf{phy}}(t)
+\right).
+\end{equation}
+Here, $\mathcal V$ denotes the set of vehicle identifiers, with $v',v\in\mathcal V$ representing two distinct vehicles. An edge $(v'\rightarrow v)\in E^{\mathsf{phy}}(t)$ indicates that, under the current traffic state, vehicle $v'$ is capable of directly influencing vehicle $v$ through an ordinary local traffic interaction, such as car-following, merging, or other conflict-related interactions. In this general physical graph, $v'$ and $v$ denote the influencing and influenced vehicles; their leader--follower interpretation applies specifically to longitudinal car-following interactions.
+
+A physical edge represents only a potential direct interaction and does not imply that a disturbance originating from the specified source-risk event has actually propagated along it. Actual single-hop physical propagation requires that vehicle $v'$ first exhibit a state change attributable to the source disturbance, followed by an attributable response from vehicle $v$ through the corresponding local interaction; in a longitudinal car-following setting, the leader first exhibits a relevant change in speed, acceleration, or another traffic state, followed by an actual response of the follower. Attribution along a physical chain uses the same paired rule as for information-induced responses, applied to the $(1,0)$ and $(0,0)$ runs of the same experimental unit: because the information channel is closed in both, they differ only in the source-risk treatment. A hop is counted as propagating when the applied longitudinal acceleration of the downstream vehicle differs between the two runs by more than $\delta_a$ for at least $h_a$ consecutive control steps, with each hop satisfying the rule in temporal order along the chain. Multi-hop physical propagation is a temporally ordered sequence of such single-hop interactions, each satisfying the actual-interaction requirement. Road connectivity or vehicle adjacency at a single time point therefore does not establish that physical propagation has occurred.
+%物理有向无环图，以及物理单跳多跳传播的定义
+
+On this basis, for any ordinary physical-propagation process originating from the specified source-risk event and ultimately producing an actual vehicle response in the target region, we represent it as a temporally ordered multi-hop propagation chain, retaining only the sequence of interactions from the source to the first attributable response within the target region:
+\begin{equation}
+\mathcal P^{\mathsf{phy}}
+=
+(v_0,v_1,\ldots,v_k).
+\end{equation}
+Here, each $v_i\in\mathcal V$ denotes the vehicle identifier at position $i$ ($i=0,\ldots,k$), and each hop satisfies the actual physical-propagation conditions defined above. Vehicle $v_k$ is the first vehicle along the chain that lies within the target region and exhibits an attributable response, whereas $v_0,\ldots,v_{k-1}$ remain outside the target region. 
+
+\paragraph{Earliest physical-response time.}
+Let $t^{\mathsf{resp}}(\mathcal P^{\mathsf{phy}})$ denote the time at which vehicle $v_k$ first exhibits an attributable actual response to the physical influence transmitted from $v_{k-1}$. Let $\mathbb{P}_{\omega}^{\mathsf{phy}}$ denote the set of physical-propagation chains from the specified source-risk event to the target region in experimental unit $\omega$. The earliest physical-response time is then defined as
+\begin{equation}
+t_{\omega}^{\mathsf{phy\text{-}resp}}
+=
+\min_{\mathcal P^{\mathsf{phy}}\in\mathbb{P}_{\omega}^{\mathsf{phy}}}
+t^{\mathsf{resp}}
+\left(
+\mathcal P^{\mathsf{phy}}
+\right).
+\label{eq:tphyresp}
+\end{equation}
+In \eqref{eq:tphyresp}, the minimum is taken across all valid source-to-target physical-propagation chains, because the comparison with the information pathway requires the earliest possible behavioural influence of the physical pathway on the target region; a slower pathway would provide an inappropriate reference. In a physically isolated setting, no valid physical-propagation chain connects the source event to an actual response in the target region, that is, $\mathbb{P}_{\omega}^{\mathsf{phy}}=\varnothing$. In this case, we define
+\begin{equation}
+t_{\omega}^{\mathsf{phy\text{-}resp}}
+=
++\infty .
+\end{equation}
+This value is a structural property of the design rather than an observation: isolation guarantees that no such chain exists. Under physical connectivity, where the pathway exists but its first response may fall outside the observation window, an unobserved physical response is right-censored at the end of that window, by the same rule applied to the information-response time below.
+Importantly, physical isolation here refers only to the absence of an ordinary physical-propagation pathway between the source and target regions; it does not preclude normal car-following or other local traffic interactions among vehicles within the target region itself.
+%多跳物理传播链，定义单个链中在目标区域内产生响应的最早时间，以及多条合格链的最早时间
+
+
+
+\paragraph{Information graph and message lifecycle.}
+Similarly, to describe how information can propagate between vehicles, we represent the explicit communication structure at time $t$ as a dynamic directed graph
+\begin{equation}
+G^{\mathsf{info}}(t)
+=
+\left(
+\mathcal V,
+E^{\mathsf{info}}(t)
+\right),
+\end{equation}
+where $(v'\rightarrow v)\in E^{\mathsf{info}}(t)$ indicates that, under the current communication configuration and experimental protocol, information associated with vehicle $v'$ can be transmitted explicitly to vehicle $v$ at time $t$. Unlike an edge in the physical interaction graph, this edge represents the possibility of communication between two vehicles rather than a direct physical traffic interaction, so the two networks generally have different structures.
+The existence of an information edge does not by itself imply that an information-mediated influence has occurred: establishing such an influence requires evidence that a specific message was generated, transmitted, delivered, and adopted, and subsequently affected the vehicle's actual behaviour, as examined through the message lifecycle and vehicle-response criteria defined below.
+%信息图的定义和建立，边界
+
+\paragraph{Message generation.}
+Building on this communication structure, each remote risk message must be traceable to a specific source-risk event: a risk message $q$ tied to $\eta_{\omega}^{\mathsf{src}}$ may be generated only at or after the time $t_{\omega}^{\mathsf{evt}}$ at which that event is confirmed, so merely opening an information channel does not guarantee that a message will be generated.
+
+\paragraph{Message transmission and delivery.}
+For each message $q$, we distinguish four lifecycle stages---generation, transmission, delivery, and adoption---with the corresponding times denoted by
+\[
+t_q^{\mathsf{gen}},\qquad
+t_q^{\mathsf{send}},\qquad
+t_{q,v}^{\mathsf{del}},\qquad
+t_{q,v}^{\mathsf{adopt}},
+\]
+representing, respectively, the completion of message generation, its actual entry into the communication channel, its delivery to target vehicle $v$, and the first time at which it is included, as a valid input, in a specific controller decision of vehicle $v$. For a message ultimately adopted by vehicle $v$, these stages follow the temporal order
+\begin{equation}
+t_{\omega}^{\mathsf{evt}}
+\le
+t_q^{\mathsf{gen}}
+\le
+t_q^{\mathsf{send}}
+\le
+t_{q,v}^{\mathsf{del}}
+\le
+t_{q,v}^{\mathsf{adopt}} .
+\end{equation}
+Because completing one stage does not guarantee the next, the lifecycle record also captures incomplete pathways: messages generated but not transmitted, transmitted but not delivered, rendered invalid before use, or delivered but not adopted. Channel availability or partial completion of the lifecycle is therefore not evidence of an actual information-mediated influence. Message-generation rules, lifecycle-state definitions, adoption criteria and logging procedures are recorded in the \textit{Protocol Lock} and held fixed across comparable experimental conditions, except for the communication conditions explicitly manipulated as experimental factors.
+%风险消息的产生，以及生命周期，即生成，传输，交付，采用，以及他们的时序关系，以及一个阶段完成并不代表下一个阶段必然完成
+
+
+
+\paragraph{Information adoption and actual vehicle response.}
+Message adoption does not necessarily imply an actual behavioural response. For a target vehicle $v$, once message $q$ is adopted at $t_{q,v}^{\mathsf{adopt}}$, it enters the decision-making or control process and may alter the requested control input $x_{v,t}^{\mathsf{cmd}}$; this request is processed by the pre-specified safety-handling and actuation stage to produce the executed control input $x_{v,t}^{\mathsf{act}}$, which affects the vehicle's physical motion through the vehicle dynamics and may alter its subsequent risk state. Let $t_{q,v}^{\mathsf{resp}}$ denote the earliest time after adoption at which vehicle $v$ exhibits an actual control response attributable to message $q$. Accordingly,
+\begin{equation}
+t_{q,v}^{\mathsf{adopt}}
+\le
+t_{q,v}^{\mathsf{resp}} .
+\end{equation}
+An information-induced response is not any change in speed or acceleration observed in the trajectory, since such changes may also arise without remote information through car-following interactions, road conditions, or other local traffic influences. A response is classified as information-induced only when the executed control or the resulting change in vehicle motion is attributable to the control difference arising from adoption of the message; the classification does not depend on whether target-region risk subsequently changes. Attribution is established by a paired comparison within the same experimental unit. The run in which $q$ is adopted is compared with the matched run in which the information channel is closed and every other condition is identical, so that the two runs differ only in whether the message reaches the control decision. Stochastic terms in the car-following model are drawn from vehicle-specific random streams with the same seed in all four runs, and this is verified in every unit by requiring the target-region trajectories of the $(0,1)$ and $(0,0)$ runs to coincide until a message tied to a source-risk event is adopted. A divergence of vehicle $v$ after $t_{q,v}^{\mathsf{adopt}}$ is classified as direct when no vehicle ahead of $v$ has diverged earlier and as indirect otherwise; both are reported, and only direct divergences enter $t_{q,v}^{\mathsf{resp}}$. At each control step in the response-observation window, a step is counted as divergent when the absolute difference in the applied longitudinal acceleration between the two runs exceeds a tolerance $\delta_a$. A response is attributed to $q$ when such divergence begins no earlier than $t_{q,v}^{\mathsf{adopt}}$ and persists over at least $h_a$ consecutive control steps. The tolerance $\delta_a$ and the required duration $h_a$ are fixed before the formal \textit{Stage I} runs; they are not tuned to the observed responses or to target-region risk. The pathway from remote information entering the vehicle's decision process to its effect on the physical traffic state can be represented as
+\[
+q
+\rightarrow
+\text{adoption}
+\rightarrow
+x_{v,t}^{\mathsf{cmd}}
+\rightarrow
+x_{v,t}^{\mathsf{act}}
+\rightarrow
+\text{vehicle motion state}
+\rightarrow
+\rho_{v,t}.
+\]
+\paragraph{Vehicle response to an adopted message.}
+\textit{Stage I} converts an adopted message into a speed ceiling through a fixed rule. The ceiling is the smallest of the vehicle's original maximum speed, the lane speed limit and, when a leader is present, the leader's speed plus the net gap divided by a reference headway of 1~s. The risk level carried in the payload scales this value by 0.9, 0.7 or 0.5 for low, medium and high risk; when several adopted messages are present in the same step the smallest scaled value is used. The scaled value is floored by the current speed reduced at 1.0~m~s$^{-2}$ over one step of 0.1~s, so that the ceiling never lies more than 0.1~m~s$^{-1}$ below the current speed and therefore never demands a deceleration greater than 1.0~m~s$^{-2}$; the result is then clipped to the original maximum speed and the lane speed limit. This floor limits the deceleration that the ceiling itself can demand; it does not set the deceleration actually applied, which follows from the vehicle's car-following model under the ceiling. In \textit{Stage I} the requested control quantity $x_{v,t}^{\mathsf{cmd}}$ is this ceiling, whereas \textit{Stage II} uses the same symbol for a requested longitudinal acceleration; the executed control input $x_{v,t}^{\mathsf{act}}$ is the acceleration actually applied.
+
+When no adopted message is available in a step, no ceiling is derived and no command is issued; a ceiling already in force is released by restoring the original maximum speed, which happens once the last adopted message has expired or once adoption is disabled for the run.
+
+Four qualifications attach to this rule. The rule by which a risk level is assigned to a message is fixed before the formal \textit{Stage I} runs; the three levels form an engineering enumeration and an empirically uncalibrated mapping, and they are not part of the definition of a source-risk event. The rule is a fixed speed-ceiling rule; it is not an independent safety algorithm and not a certified safety layer. The safety-handling and actuation stage is required to act only on information-derived ceilings, so that it cannot alter behaviour when no message is adopted. In the implementation used for \textit{Stage I} it passes the ceiling through unchanged, so that the executed acceleration follows from the vehicle's car-following model. The numerical values are engineering settings chosen without parameter search.
+
+%消息采用之后到达车辆的控制和决策层，分为指令生成--实际动作--实际响应，定义最早的信息这条路的响应流程的最早响应时间，以及信息产生的效应的界定
+
+
+
+\paragraph{Earliest information-response time and behavioural timing comparison.}
+For the specified source-risk event $\eta_{\omega}^{\mathsf{src}}$, we next determine the earliest actual information-induced response across all messages tied to that event and all target vehicles pre-specified as eligible to receive and adopt such messages. Let $\mathcal V_{\omega}^{\mathsf{msg}}$ denote the set of message-eligible target vehicles in experimental unit $\omega$, with
+$\mathcal V_{\omega}^{\mathsf{msg}}\subseteq\mathcal V_{\omega}^{\mathsf{tgt}}$. Let $I_{\mathcal R^{\mathsf{tgt}}}(v,t)$ denote an indicator of target-region membership, taking the value 1 when vehicle $v$ is located within $\mathcal R^{\mathsf{tgt}}$ at time $t$ and 0 otherwise. The earliest information-response time is then given by
+\begin{equation}
+t_{\omega}^{\mathsf{info\text{-}resp}}
+=
+\min_{\substack{
+q\leftrightarrow\eta_{\omega}^{\mathsf{src}}\\
+v\in\mathcal V_{\omega}^{\mathsf{msg}}\\
+I_{\mathcal R^{\mathsf{tgt}}}
+\left(v,t_{q,v}^{\mathsf{resp}}\right)=1
+}}
+t_{q,v}^{\mathsf{resp}} .
+\end{equation}
+Here, $q\leftrightarrow\eta_{\omega}^{\mathsf{src}}$ indicates that message $q$ can be uniquely traced to and associated with the specified source-risk event. The set $\mathcal V_{\omega}^{\mathsf{msg}}$ is used rather than the full target-vehicle set $\mathcal V_{\omega}^{\mathsf{tgt}}$ because this quantity captures the first point at which the information pathway directly enters the behavioural layer of the target region; vehicles that are not message-eligible do not contribute to this timing, although their risk still contributes to aggregate target-region risk and may be influenced indirectly through physical interactions within the target region. If no qualifying attributable response is observed within the response-observation window defined below, the information-response time is treated as right-censored and handled as described in Statistical analysis, rather than being assigned an arbitrary value such as $+\infty$.
+%最早信息通路响应时间，以及观察不到时候的处理
+
+After determining the earliest information-response time $t_{\omega}^{\mathsf{info\text{-}resp}}$ and the earliest physical-response time $t_{\omega}^{\mathsf{phy\text{-}resp}}$, which are both evaluated within the $(1,1)$ condition where the information and physical pathways are simultaneously active, we compare which pathway first produces an actual vehicle response in the target region. Experimental unit $\omega$ is classified as satisfying the \textit{information-first} criterion if and only if
+\begin{equation}
+t_{\omega}^{\mathsf{info\text{-}resp}}
+\le
+t_{\omega}^{\mathsf{phy\text{-}resp}} ,
+\end{equation}
+with the comparison made against the observed response time, its right-censoring time, or $+\infty$ under physical isolation, respectively. Because either time can be censored, the criterion has three outcomes. It is satisfied when the information-response time is observed and is no later than the physical-response time; it is not satisfied when an observed physical-response time is strictly earlier than the information-response time; and it is undetermined when both responses are censored within the observation window, when an observed response falls after the censoring time of the other, or when the information response is censored while the physical pathway is structurally absent. Units in which the two observed response times coincide are counted as satisfying the criterion, which requires the information pathway to be no slower than the physical pathway, and are reported separately as ties, because the 0.1~s control step cannot order the two responses. Undetermined units are excluded from the denominator of the \textit{information-first} proportion and reported separately, as described in Statistical analysis.
+%物理最先时间和信息最新时间的严格比较
+
+Under physically connected conditions, where both pathways can influence the target region, we further define the information lead time, when both response times are observed and uncensored, as
+\begin{equation}
+\Delta t_{\omega}^{\mathsf{lead}}
+=
+t_{\omega}^{\mathsf{phy\text{-}resp}}
+-
+t_{\omega}^{\mathsf{info\text{-}resp}}.
+\end{equation}
+A positive value, $\Delta t_{\omega}^{\mathsf{lead}}>0$, indicates that the specified remote information produces such a target-region response earlier than ordinary physical propagation. A value of $\Delta t_{\omega}^{\mathsf{lead}}=0$ indicates that the available temporal resolution does not establish an ordering between the two responses; such units are retained under the criterion above and reported as ties, whereas $\Delta t_{\omega}^{\mathsf{lead}}<0$ indicates that ordinary physical propagation produces the earlier target-region response.
+%物理连通场景下，定义信息的领先的时间
+
+Under physically isolated conditions, the ordinary physical-propagation pathway from the source region to the target region is structurally removed, so that
+$t_{\omega}^{\mathsf{phy\text{-}resp}}=+\infty$.
+Accordingly, any finite
+$t_{\omega}^{\mathsf{info\text{-}resp}}$
+satisfies the \textit{information-first} criterion defined above. However, the purpose of physical isolation is not to measure the information lead time, but rather to rule out source-to-target physical propagation as a competing explanation for the observed remote information effect. Therefore, finite information lead times are evaluated only under physically connected conditions, where both the information and physical pathways can influence vehicle behaviour in the target region.
+%物理隔离场景，时间先行性自动满足
+
+The \textit{information-first} criterion establishes only the temporal ordering of the two pathways at the behavioural-response level and therefore corresponds to the behavioural component of \textit{Temporal precedence} in the evidential framework; by itself it does not establish that aggregate risk in the target region has changed. Whether the regional risk effect is already present before ordinary physical propagation influences risk formation requires a separate risk-outcome-level timing assessment evaluated over a pre-specified early risk-evaluation window. Accordingly, $t_{\omega}^{\mathsf{phy\text{-}resp}}$ is used only to compare the earliest attributable behavioural responses of the two pathways and is not used directly as the boundary of the early risk-evaluation window.
+%information-first为Temporal precedence的行为层面的表述，后续要是风险结果层的时间评估
+
+\subsection*{\textit{Stage I}: Identification of information-mediated risk effects}
+%Stage I：物理隔离场景中的远端风险信息效应与归因识别
+\textit{Stage I} first tests whether remote information about a specified source-risk event produces an independent and attributable incremental effect on the aggregate risk in the target region. To exclude ordinary physical propagation as a competing explanation, the core counterfactual identification is conducted under physically isolated conditions, in which the source-to-target propagation pathway is structurally removed while normal vehicle interactions within the target region are retained. Target-region differences therefore cannot be attributed to physical propagation from the source, which makes the isolated setting informative for \textit{Effect} and \textit{Attribution}.
+%StageI的内容和职责：先在物理隔离场景中做验证Effect和Attribution
+
+\paragraph{Four-condition counterfactual experimental design.}
+\textit{Stage I} includes two binary experimental factors that can be manipulated separately. The first is the source-risk treatment state, denoted by
+\begin{equation}
+\mathsf{scr}\in\{0,1\},
+\end{equation}
+where $\mathsf{scr}=0$ indicates that the pre-specified source-risk treatment is not applied and $\mathsf{scr}=1$ indicates that it is applied. Importantly, $\mathsf{scr}=1$ denotes only the experimental application of the treatment, not the occurrence of the source-risk event $\eta_{\omega}^{\mathsf{src}}$; whether that event occurs is decided from the realised risk trajectory by the event-identification rules defined above. The second factor is the state of the explicit remote-information channel, denoted by
+\begin{equation}
+\mathsf{opn}\in\{0,1\},
+\end{equation}
+where $\mathsf{opn}=0$ indicates that the remote-information channel is closed and $\mathsf{opn}=1$ indicates that it is open. An open channel means only that the experimental protocol permits information associated with a specified source-risk event to be transmitted; it does not guarantee that a message will be generated, transmitted, delivered or adopted, or will have produced an actual vehicle response. Together, these two factors define four experimental conditions,
+\begin{equation}
+(\mathsf{scr},\mathsf{opn})
+\in
+\{0,1\}\times\{0,1\},
+\end{equation}
+namely $(0,0)$, $(0,1)$, $(1,0)$, and $(1,1)$. Condition $(1,1)$ applies the treatment with the channel open, $(0,1)$ opens the channel without the treatment, $(0,0)$ applies neither, and $(1,0)$, which retains the treatment with the channel closed, supplies the source-risk event and its confirmation time used below. This $2\times2$ factorial design separates the source-risk treatment from information-channel opening, allowing us to assess whether opening the information channel has a different effect on target-region risk depending on whether the source-risk treatment is applied (Fig.~\ref{fig:stage1_design}a).
+%两个可以控制的因素，即信息通道是否打开，是否施加源风险，最终构成核心的四格实验
+
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2.png}
+    \caption{\textit{Stage I} counterfactual identification and temporal-evaluation design.
+    \textbf{a:} The source-risk treatment state $\mathsf{scr}$ and the explicit information-channel state $\mathsf{opn}$ define a matched $2\times2$ factorial design; the same four-condition design is applied under both physically isolated and physically connected settings, and the four matched runs together constitute experimental unit $\omega$.
+    \textbf{b:} The four conditions are aligned by the common source-event time $t_{\omega}^{\mathsf{evt}}$ determined from condition $(1,0)$, and share a common pre-information reference window, a fixed waiting period before information influence, and a core outcome window; under physically connected conditions, a pre-specified early risk-evaluation window $\mathcal T_{\omega}^{\mathsf{prephy}}$ is further defined at the beginning of the core outcome window.
+    \textbf{c:} Under the physically connected $(1,1)$ condition, the earliest actual target-region vehicle responses induced by the information pathway and by ordinary physical propagation are recorded separately for the same specified source-risk event, and behavioural-level
+\textit{information-first} is determined by
+    $t_{\omega}^{\mathsf{info\text{-}resp}}
+    \le
+    t_{\omega}^{\mathsf{phy\text{-}resp}}$.
+    In parallel, the early four-condition risk interaction effect is re-estimated within the shared $\mathcal T_{\omega}^{\mathsf{prephy}}$ to test whether the target-region risk effect has already emerged before ordinary physical propagation from the source begins to influence risk formation.}
+    \label{fig:stage1_design}
+\end{figure*}
+%Fig2的图注
+
+\paragraph{Experimental-unit matching and temporal evaluation windows.}
+Under these four experimental conditions, \textit{Stage I} treats a complete set of four matched runs as the basic experimental unit, denoted by $\omega\in\Omega$. Each experimental unit $\omega$ comprises the $(0,0)$, $(0,1)$, $(1,0)$, and $(1,1)$ conditions executed under the same pre-specified traffic scenario and matched stochastic conditions, rather than representing any single simulation run. Apart from the two manipulated factors $\mathsf{scr}$ and $\mathsf{opn}$, the road and regional definitions, initial traffic conditions, baseline vehicle models and control rules, risk measurement and target-vehicle eligibility criteria, analysis-time rules, and all non-treatment components of the communication and control protocols are held fixed according to the pre-specified design. Importantly, the information-channel state must not feed back to alter the source-risk treatment or the mechanism by which the source-risk event is generated. Consequently, the specified source-risk events arising from the same source-risk treatment in conditions $(1,0)$ and $(1,1)$ must satisfy the pre-specified matching rules for both event identity and establishment time; otherwise, any difference in target-region outcomes between the two conditions could also reflect differences in the source event and could not be attributed to the information-channel state alone. Run initialisation, random-seed pairing and the scope of these consistency requirements are described in Supplementary Methods, Section 2.
+%四格实验的规格，除了两个因素外，其他不能变，并且要使用相同的随机种子，并且确保相应的随机过程基本一致；信息通道不能反过来作用，风险结果这些无需保持一致，只要一开始的条件一致即可。
+
+The core four-condition effect is estimated only from experimental units in which all four conditions satisfy the pre-specified validity requirements. Let $\Omega^{\mathsf{valid}}$ denote the set of experimental units meeting these requirements. Specifically, an experimental unit is included only if condition $(1,0)$ produces a specified source-risk event satisfying the pre-specified event-identification rules, condition $(1,1)$ contains a corresponding source-risk event satisfying the pre-specified matching criteria, and all four experimental conditions pass the pre-specified quality-control and evaluability checks. If any condition exhibits a serious quality-control failure that renders the core outcome unevaluable, or if the two source-risk-treatment conditions fail to produce a valid matched pair of source-risk events, the entire experimental unit is excluded from estimation of the core four-condition effect; the remaining conditions are not retained or recombined into a partial comparison. The number of excluded units is reported by setting and by reason, and failures of the $(1,0)$--$(1,1)$ event match are reported as a diagnostic of the requirement that the channel state must not affect the source-risk event, rather than only as data loss. All rules governing event matching, quality control, and the inclusion or exclusion of experimental units are fixed before \textit{Stage I} begins.
+%四格实验要四格都满足条件才可以评估，就是valid
+
+To compare target-region risk at equivalent times relative to the source-risk event, \textit{Stage I} establishes a common temporal reference for each valid experimental unit (Fig.~\ref{fig:stage1_design}b). For each $\omega\in\Omega^{\mathsf{valid}}$, the establishment time $t_{\omega}^{\mathsf{evt}}$ of the specified source-risk event $\eta_{\omega}^{\mathsf{src}}$ is determined under condition $(1,0)$, in which the source-risk treatment is applied while the remote-information channel is closed, using those event-identification rules. This time is then used as the common temporal reference for risk analysis across all four conditions. Condition $(1,0)$ is used to define this reference because it preserves the source-risk treatment while excluding any influence of the remote-information channel on the source-event timing, thereby providing a source-event time that is not affected by feedback from the information pathway. How the reference time applies in conditions $(1,1)$, $(0,1)$ and $(0,0)$ is described in Supplementary Methods, Section 3.
+%统一的时间参考，即风险事件的建立时间，因为其没有通信干扰的影响
+
+Using this common temporal reference, we first define a reference interval during which remote information triggered by the specified source-risk event cannot yet have produced an actual effect. The pre-information reference window is defined as
+\begin{equation}
+\mathcal T_{\omega}^{\mathsf{base}}
+=
+\left[
+t_{\omega}^{\mathsf{evt}}-L^{\mathsf{base}},
+\;
+t_{\omega}^{\mathsf{evt}}
+\right),
+\end{equation}
+where $L^{\mathsf{base}}$ is the pre-specified length of the reference window. Because information tied to the source-risk event can be generated only after the event has been identified and must then proceed through message generation, transmission, delivery, adoption, and an actual vehicle response, remote information should not be assumed to alter target-region risk immediately after $t_{\omega}^{\mathsf{evt}}$. We therefore introduce a fixed waiting period $L^{\mathsf{lag}}$ after the source-risk event to allow time for message propagation, information adoption, and the resulting vehicle response, and define the core outcome window after this waiting period as
+\begin{equation}
+\mathcal T_{\omega}^{\mathsf{out}}
+=
+\left[
+t_{\omega}^{\mathsf{evt}}+L^{\mathsf{lag}},
+\;
+t_{\omega}^{\mathsf{evt}}
++L^{\mathsf{lag}}
++L^{\mathsf{out}}
+\right),
+\end{equation}
+where $L^{\mathsf{out}}$ is the pre-specified length of the core outcome window. The response-observation window, within which both response times are measured and which sets their common right-censoring time, is $[t_{\omega}^{\mathsf{evt}},\,t_{\omega}^{\mathsf{evt}}+L^{\mathsf{lag}}+L^{\mathsf{out}})$, that is, it extends from the confirmation of the source-risk event to the end of the core outcome window.
+%定义风险事件生成之前的一段参考时间窗，定义任务传输的时间，以及结果评价的时间窗
+
+For the physically connected setting, we further pre-specify an early risk-evaluation window at the beginning of the core outcome window,
+\begin{equation}
+\mathcal T_{\omega}^{\mathsf{prephy}}
+=
+\left[
+t_{\omega}^{\mathsf{evt}}+L^{\mathsf{lag}},
+\;
+t_{\omega}^{\mathsf{evt}}
++L^{\mathsf{lag}}
++L^{\mathsf{prephy}}
+\right),
+\end{equation}
+where $L^{\mathsf{prephy}}$ is the pre-specified duration of the early risk-evaluation window, with $0<L^{\mathsf{prephy}}\le L^{\mathsf{out}}$ and hence $\mathcal T_{\omega}^{\mathsf{prephy}}\subseteq\mathcal T_{\omega}^{\mathsf{out}}$.
+%物理连通场景，定义风险评估窗口，属于结果评价窗口
+
+The early risk-evaluation window $\mathcal T_{\omega}^{\mathsf{prephy}}$ is used to test whether remote information has already affected target-region risk before ordinary physical propagation from the same source-risk event can influence risk formation in that region. Its temporal position and duration are determined before \textit{Stage I} on the basis of the pre-specified spatial configuration of the experimental scenario, constraints on ordinary physical propagation, and independent calibration results. The same window is then used for all four conditions within experimental unit $\omega$. In particular, the quantities $L^{\mathsf{base}}$, $L^{\mathsf{lag}}$, $L^{\mathsf{out}}$, and $L^{\mathsf{prephy}}$ are all incorporated into the \textit{Protocol Lock} before \textit{Stage I} begins. They are not shifted or shortened post hoc on the basis of message delivery, information adoption, information-induced responses, physical responses, or changes in risk observed during any of the four experimental runs.
+%T_prephy的作用解释，以及这些L的固定规则
+
+\paragraph{Effect identification under physically isolated conditions.}
+Using the common temporal structure defined above, target-region risk is evaluated for all four conditions under the pre-specified risk-measurement, target-vehicle eligibility, and regional-aggregation rules defined above. For experimental condition $(\mathsf{scr},\mathsf{opn})=(s,o)$, where $s,o\in\{0,1\}$, let
+\begin{equation}
+R_{\omega}^{\mathsf{tgt,base}}(s,o)
+\end{equation}
+denote the aggregate target-region risk evaluated over the pre-information reference window $\mathcal T_{\omega}^{\mathsf{base}}$, and let
+\begin{equation}
+R_{\omega}^{\mathsf{tgt,out}}(s,o)
+\end{equation}
+denote the aggregate target-region risk evaluated over the core outcome window $\mathcal T_{\omega}^{\mathsf{out}}$ following the fixed waiting period. 
+%目标区域的风险的定义，包含base风险和out风险，
+
+For the physically connected setting, target-region risk is also evaluated over the early risk-evaluation window $\mathcal T_{\omega}^{\mathsf{prephy}}$ using exactly the same instantaneous risk definition, target-vehicle eligibility criteria, validity handling, and regional-aggregation rules as those applied to the core outcome window. We denote this quantity by
+\begin{equation}
+R_{\omega}^{\mathsf{tgt,prephy}}(s,o).
+\end{equation}
+
+%物理连通场景多定义一个prephy的目标区域风险
+
+To assess how target-region risk changes within each experimental condition, we further define the difference between the outcome-window risk and its corresponding reference level as
+\begin{equation}
+\Delta R_{\omega}^{\mathsf{tgt}}(s,o)
+=
+R_{\omega}^{\mathsf{tgt,out}}(s,o)
+-
+R_{\omega}^{\mathsf{tgt,base}}(s,o).
+\end{equation}
+The quantity $\Delta R_{\omega}^{\mathsf{tgt}}(s,o)$ captures the change in risk relative to the reference level within each condition and serves as an auxiliary outcome for baseline adjustment and robustness analyses. The primary outcome for the core \textit{Stage I} four-condition counterfactual identification nevertheless remains
+$R_{\omega}^{\mathsf{tgt,out}}(s,o)$,
+evaluated over the common core outcome window. For notational simplicity, unless otherwise specified, we therefore write
+\begin{equation}
+R_{\omega}^{\mathsf{tgt}}(s,o)
+\equiv
+R_{\omega}^{\mathsf{tgt,out}}(s,o).
+\end{equation}
+The early-window quantity
+$R_{\omega}^{\mathsf{tgt,prephy}}(s,o)$
+is used specifically for the risk-outcome-level temporal-precedence test under physically connected conditions and does not replace the primary outcome.
+%定义区域风险的变化量，作为辅助变量，Rtgtout仍然为效应的主要指标
+
+Within the common core outcome window, we first examine the target-region risk difference associated with opening the remote-information channel in the presence of the source-risk treatment. When the source-risk treatment is applied, we define the channel contrast in the presence of source-risk treatment for experimental unit $\omega$ as
+\begin{equation}
+\tau_{\omega}^{\mathsf{info}}
+=
+R_{\omega}^{\mathsf{tgt}}(1,1)
+-
+R_{\omega}^{\mathsf{tgt}}(1,0).
+\end{equation}
+This contrast compares two conditions with the same source-risk treatment that differ only in the state of the information channel, and therefore characterises the difference in target-region risk associated with opening the remote-information channel when the source-risk treatment is present. Because $\mathsf{opn}=1$ still indicates only that the channel is open, this contrast alone does not establish that the observed risk difference is mediated by the actual adoption of the specified message and the resulting vehicle response. Under the common risk-direction convention used in this study, $\tau_{\omega}^{\mathsf{info}}<0$ indicates lower target-region risk when the information channel is open, whereas $\tau_{\omega}^{\mathsf{info}}>0$ indicates higher target-region risk.
+%定义有源风险事件时，消息通道打开和关闭的对比
+
+Similarly, when the source-risk treatment is absent, we define the negative-control channel contrast as
+\begin{equation}
+\tau_{\omega}^{\mathsf{neg}}
+=
+R_{\omega}^{\mathsf{tgt}}(0,1)
+-
+R_{\omega}^{\mathsf{tgt}}(0,0).
+\end{equation}
+When $\mathsf{scr}=0$, no risk message is triggered by the specified source-risk event. This contrast is therefore not used to estimate the effect of the specified remote risk information itself, but rather to test whether merely opening the information channel, or other implementation differences associated with channel state, systematically alters target-region risk. If changing the channel state introduces no systematic difference other than permitting remote-information transmission, then $\tau_{\omega}^{\mathsf{neg}}$ is expected to be close to zero, although this is not guaranteed by the experimental definition. Conversely, a substantial deviation from zero would indicate the need to examine the channel implementation, baseline control logic, stochastic processes, or other unintended influences.
+%负对照，当没有这个风险事件的时候的这个消息通道的风险差值，正常时接近0
+
+The channel contrast in the presence of the source-risk treatment, $\tau_{\omega}^{\mathsf{info}}$, alone cannot distinguish a channel-related difference that is specific to the presence of the source-risk treatment from a background difference that may arise simply from opening the information channel. We therefore compare the channel contrasts obtained with and without the source-risk treatment. Let the superscript $\mathsf{NL}$ denote the nonlocal information effect considered in this study. The core four-condition interaction effect for experimental unit $\omega$ is defined as
+\begin{equation}
+\delta_{\omega}^{\mathsf{NL}}
+=
+\tau_{\omega}^{\mathsf{info}}
+-
+\tau_{\omega}^{\mathsf{neg}},
+\end{equation}
+or equivalently,
+\begin{equation}
+\delta_{\omega}^{\mathsf{NL}}
+=
+\left[
+R_{\omega}^{\mathsf{tgt}}(1,1)
+-
+R_{\omega}^{\mathsf{tgt}}(1,0)
+\right]
+-
+\left[
+R_{\omega}^{\mathsf{tgt}}(0,1)
+-
+R_{\omega}^{\mathsf{tgt}}(0,0)
+\right].
+\end{equation}
+Because each regional risk is an interval $[R^{\mathsf L},R^{\mathsf U}]$, the interaction is evaluated on the bounds rather than on the point values: $\delta_{\omega}^{\mathsf{NL,L}}=R^{\mathsf L}_{\omega}(1,1)-R^{\mathsf U}_{\omega}(1,0)-R^{\mathsf U}_{\omega}(0,1)+R^{\mathsf L}_{\omega}(0,0)$ and $\delta_{\omega}^{\mathsf{NL,U}}=R^{\mathsf U}_{\omega}(1,1)-R^{\mathsf L}_{\omega}(1,0)-R^{\mathsf L}_{\omega}(0,1)+R^{\mathsf U}_{\omega}(0,0)$, so that the interval $[\delta^{\mathsf{NL,L}},\delta^{\mathsf{NL,U}}]$ contains every value consistent with the observed data. This quantity measures the additional change in the information-channel contrast when the source-risk treatment is present relative to the negative-control channel contrast observed when the source-risk treatment is absent. It is therefore a $2\times2$ factorial interaction contrast between source-risk treatment and information-channel opening, rather than a classical difference-in-differences estimator based on treatment-group and before--after comparisons. Because larger risk values indicate more hazardous traffic states, $\delta_{\omega}^{\mathsf{NL}}<0$ indicates an additional reduction in target-region risk associated with opening the remote-information channel under the source-risk treatment, whereas $\delta_{\omega}^{\mathsf{NL}}>0$ indicates an additional increase in risk; no effect direction is assumed a priori. Across the pre-specified population of complete valid experimental units, the overall four-condition interaction effect is defined as
+\begin{equation}
+\Delta^{\mathsf{NL}}
+=
+\mathbb E
+\left[
+\delta_{\omega}^{\mathsf{NL}}
+\mid
+\omega\in\Omega^{\mathsf{valid}}
+\right].
+\end{equation}
+Thus, $\delta_{\omega}^{\mathsf{NL}}$ and $\Delta^{\mathsf{NL}}$ are the unit-level and population-level forms of the same interaction effect. However, these interaction effects provide only regional-level \textit{Effect} evidence; they do not, by themselves, establish the full phenomenon of information-mediated action at a distance. \textit{Attribution} to the specified information and \textit{Temporal precedence} relative to ordinary physical propagation require separate supporting evidence as defined above. Finite-sample estimation, statistical uncertainty, between-unit heterogeneity, and criteria for practical significance are specified later in the statistical analysis.
+%提出核心效应公式 NL，即上述两段的内容相减，并非传统的差分估计；
+%然后给出所有有效的实验的综合--population层面
+%后续说明有限样本估计这些
+
+\paragraph{Attribution through the information-action pathway.}
+To establish \textit{Attribution}, the regional-level interaction effect must be supported by evidence that links the observed risk difference to the specified remote information. Specifically, the observed difference in target-region risk must be traceable through the end-to-end information-action pathway to the same specified source-risk event: the corresponding message must be generated, transmitted, delivered, and adopted, enter the target vehicle's decision-making and control process, produce an attributable actual vehicle response, and exhibit a mechanistically consistent relationship with the subsequent change in risk. The negative-control contrast $(0,1)-(0,0)$ is used in parallel to identify potential spurious effects arising from merely opening the information channel or from other implementation differences associated with channel state. \textit{Stage I} \textit{Attribution} is therefore supported jointly by the regional-level four-condition counterfactual evidence and the traceable information-action pathway defined above. The former establishes whether the experimental factors produce an incremental difference in target-region risk, whereas the latter establishes whether that difference is mechanistically consistent with the specified remote information; neither form of evidence can substitute for the other.
+%归因，必须归到具体的风险消息；效应和归因两者不能替代
+
+
+
+%Stage I：物理连通场景中的远端风险信息效应与响应时序检验
+The physically isolated setting provides the core framework for identifying the effect of specified remote risk information and its \textit{Attribution} by excluding ordinary source-to-target physical propagation as a competing explanation. However, because ordinary physical propagation from the source cannot produce an actual vehicle response in the target region under this setting, it cannot determine whether the identified information effect persists when the information and physical pathways coexist, nor can it establish their temporal ordering when both are capable of influencing the target region. \textit{Stage I} therefore also examines physically connected conditions, in which the ordinary physical-propagation pathway from the source region to the target region is restored. Specifically, we test whether the previously identified remote information effect remains detectable in the presence of competing physical propagation and whether the information pathway produces an actual vehicle response in the target region before ordinary physical propagation from the same source-risk event does so.
+%承上启下
+
+The defining structural change in the physically connected setting is the restoration of ordinary physical reachability from the source region $\mathcal R^{\mathsf{src}}$ to the target region $\mathcal R^{\mathsf{tgt}}$, while the definitions of the source region, target region, and vehicle eligibility remain unchanged. Within each physically connected scenario, the same $\mathsf{scr}\times\mathsf{opn}$ four-condition counterfactual design is retained, with physical connectivity held fixed as a common scenario-level condition rather than introduced as a third experimental factor. Structural physical connectivity indicates only that ordinary physical propagation from the source region to the target region is possible; it does not imply that a disturbance originating from the specified source-risk event has actually propagated to the target region or produced an actual vehicle response there. Such a response must still be established using the temporally ordered valid physical-propagation chains defined above.
+%物理连通场景下的一些东西的restore和retain
+
+Under physically connected conditions, \textit{Effect} and \textit{Attribution} are not redefined but are evaluated using the same counterfactual effect measures and attribution criteria established above. Specifically, the target-region \textit{Effect} continues to be assessed through the four-condition interaction contrast, while \textit{Attribution} continues to require a traceable relationship between the observed risk difference, the specified source-risk event, and the corresponding information-action pathway. These analyses and the subsequent temporal analyses are all conducted according to pre-specified rules and are not selectively performed on the basis of whether any preceding result reaches statistical significance.
+%物理连通场景下Effect和Attribution复用，但是要重新评估；然后加上时间先行性，三者结合考虑；然后这里区分行为的时间先行性和风险级的时间先行性
+
+\paragraph{Behavioural-level and risk-outcome-level \textit{Temporal precedence} under physically connected conditions.}
+The primary test of \textit{Temporal precedence} is conducted within condition $(\mathsf{scr},\mathsf{opn})=(1,1)$ (Fig.~\ref{fig:stage1_design}c), because this condition simultaneously allows the specified source-risk event to trigger the remote-information pathway and preserves the possibility that ordinary physical propagation produces an actual vehicle response in the target region. For experimental units satisfying the pre-specified quality-control and temporal-analysis requirements, the earliest information-response time $t_{\omega}^{\mathsf{info\text{-}resp}}$ and the earliest physical-response time $t_{\omega}^{\mathsf{phy\text{-}resp}}$ are both extracted from the same $(1,1)$ run and are referenced to the same specified source-risk event $\eta_{\omega}^{\mathsf{src}}$. When both times are finite, they are compared directly as a matched pair. If no qualifying actual response attributable to the information pathway or to ordinary physical propagation is observed within the pre-specified observation window, the corresponding response time is retained as unobserved or censored and handled according to the pre-specified statistical procedure, rather than being imputed post hoc or selectively excluded to construct a temporal ordering.
+%时间先行的主要场景在（1，1），然后用的是风险结果层的时间先行性，也给出了没有找到这个合格响应的情况
+
+Condition $(1,0)$ provides a paired reference for the timing of ordinary physical propagation in the absence of remote-information influence and is used for sensitivity analysis to examine whether the remote-information pathway materially alters the subsequent timing of the physical response. It does not, however, replace the primary within-run comparison in condition $(1,1)$, where the information and physical pathways are both active and their actual competition can be evaluated directly.
+%（1，0）用于敏感性分析，看看这个远端信息通道会不会改变物理响应
+
+The \textit{information-first} criterion and the information lead time $\Delta t_{\omega}^{\mathsf{lead}}$ are those defined above, and the same three outcomes apply. The \textit{information-first} criterion is the behavioural component of \textit{Temporal precedence} and does not by itself show that aggregate target-region risk has changed; the risk-outcome component is assessed separately over the early risk-evaluation window.
+%物理信息严格时间先行性，这个标准只建立了行为层
+
+
+To examine whether the regional risk effect also emerges before ordinary physical propagation can influence target-region risk, we use the pre-specified early risk-evaluation window $\mathcal T_{\omega}^{\mathsf{prephy}}$ within the same physically connected four-condition experimental unit. Target-region risk is calculated separately for each of the four counterfactual runs over this window as $R_{\omega}^{\mathsf{tgt,prephy}}(s,o)$, and the corresponding early four-condition interaction effect for experimental unit $\omega$ is defined as
+\begin{equation}
+\begin{aligned}
+\delta_{\omega}^{\mathsf{NL,prephy}}
+={}&
+\left[
+R_{\omega}^{\mathsf{tgt,prephy}}(1,1)
+-
+R_{\omega}^{\mathsf{tgt,prephy}}(1,0)
+\right]
+\\
+&-
+\left[
+R_{\omega}^{\mathsf{tgt,prephy}}(0,1)
+-
+R_{\omega}^{\mathsf{tgt,prephy}}(0,0)
+\right].
+\end{aligned}
+\end{equation}
+This quantity uses exactly the same four-condition matched structure and risk definition as the primary effect $\delta_{\omega}^{\mathsf{NL}}$, differing only in that risk evaluation is restricted to the window $\mathcal T_{\omega}^{\mathsf{prephy}}$. Accordingly, $\delta_{\omega}^{\mathsf{NL,prephy}}$ is used to test whether the target-region risk effect associated with the specified remote information is already detectable before ordinary physical propagation from the source begins to influence risk formation in the target region; it does not replace the primary \textit{Effect} defined over the full core outcome window.
+%定义早期风险窗与 NL 指标
+
+Whether the early risk-evaluation window supports this interpretation must also be verified using the physical-propagation tracking rules pre-specified before \textit{Stage I}. Specifically, in the source-risk-treatment conditions $(1,0)$ and $(1,1)$, if ordinary physical propagation originating from the same specified source-risk event is found to have altered the vehicle-interaction states contributing to the target-region risk calculation within $\mathcal T_{\omega}^{\mathsf{prephy}}$, then that experimental unit is not considered to satisfy \textit{Temporal precedence} at the risk-outcome level. In such cases, $\mathcal T_{\omega}^{\mathsf{prephy}}$ is not shortened or shifted post hoc on the basis of the physical-propagation time observed in the formal run, nor is the affected run selectively removed and the early four-condition comparison reconstructed from the remaining conditions. Instead, the case is retained and reported according to the pre-specified temporal-evaluation rules. At the population level, $\delta_{\omega}^{\mathsf{NL,prephy}}$ is summarised over all units in $\Omega^{\mathsf{valid}}$ of the physically connected setting, including units whose early window is affected by physical propagation, and the proportion of such units is reported alongside it; the rule combining the two is fixed in the \textit{Protocol Lock}. The primary \textit{Effect}, \textit{Attribution}, and behavioural-level \textit{information-first} status of that experimental unit are still evaluated independently according to their respective criteria, but the unit itself does not provide supporting evidence for risk-outcome-level \textit{Temporal precedence}.
+%时间先行性不满足的边界，以及这些标准不能改！
+
+Taken together, the physically connected setting jointly evaluates three complementary forms of evidence, with Temporal precedence assessed at two levels: the remote-information \textit{Effect} estimated over the full core outcome window; \textit{Attribution} consistent with the specified message and its traceable information-action pathway; behavioural-level \textit{Temporal precedence} established when
+\[
+t_{\omega}^{\mathsf{info\text{-}resp}}
+\le
+t_{\omega}^{\mathsf{phy\text{-}resp}};
+\]
+and risk-outcome-level \textit{Temporal precedence} supported jointly by
+$\delta_{\omega}^{\mathsf{NL,prephy}}$
+and the validity of that window. These outcomes are summarised across the population of experimental units, together with the corresponding effect sizes, occurrence proportions, distributions of information lead time, and statistical uncertainty. Whether the evidence satisfies the core criteria for supporting information-mediated action at a distance is determined using pre-specified decision rules rather than any single experimental unit or individual statistical result. Finally, subsequent analyses vary traffic states, spatial conditions, and communication conditions to determine the conditions under which the effect persists and those under which it disappears.
+%总结：三种核心evidence，后续检查类超距作用的失效边界
+
+\subsection*{\textit{Stage II}: Safety-constrained control optimisation}
+%Stage II：基于远端风险信息的安全约束控制
+The study proceeds to \textit{Stage II} only if the core \textit{Stage I} evidence for information-mediated action at a distance satisfies the pre-specified criteria for \textit{Stage II} entry, which are that the regional-level \textit{Effect} is signed and non-zero over its interval, that \textit{Attribution} is established for the specified source-risk event, and that behavioural-level \textit{Temporal precedence} holds in the required proportion of complete valid units with ties counted as satisfied; all thresholds are fixed before the formal \textit{Stage I} runs. \textit{Stage II} does not re-test whether the remote risk-information effect exists, nor is control performance treated as additional evidence for the
+\textit{Effect}, \textit{Attribution}, or \textit{Temporal precedence} established in \textit{Stage I}. Instead, \textit{Stage II} examines whether the remote risk information identified in \textit{Stage I} can serve as an effective decision input for vehicle control and improve target-region risk while satisfying pre-specified safety and operational constraints. \textit{Stage I} and \textit{Stage II} therefore address two distinct questions: whether the information effect can be reliably identified, and whether the identified effect can be usefully exploited by vehicle control.
+%StageII只在I成立之后才做，用来作为控制输入的参考，在约束下改善风险，II不影响I
+
+\paragraph{Experimental units and the development--evaluation split.}
+\textit{Stage II} uses control experimental units that are independent of the \textit{Stage I} four-condition experimental units $\omega$, denoted by $\kappa$. Let $\mathcal K$ denote the full set of \textit{Stage II} control experimental units. To avoid using the same experimental outcomes for both policy development and final performance evaluation, all \textit{Stage II} control experimental units are partitioned, before policy development begins, according to pre-specified scenario-stratification and randomisation rules into a development set
+$\mathcal K^{\mathsf{dev}}$
+and an independently held-out final-evaluation set
+$\mathcal K^{\mathsf{eval}}$, such that
+\begin{equation}
+\mathcal K
+=
+\mathcal K^{\mathsf{dev}}
+\mathbin{\dot\cup}
+\mathcal K^{\mathsf{eval}},
+\qquad
+\mathcal K^{\mathsf{dev}}
+\cap
+\mathcal K^{\mathsf{eval}}
+=
+\varnothing .
+\end{equation}
+The development set $\mathcal K^{\mathsf{dev}}$ is used exclusively for control-policy development, hyperparameter determination, candidate-policy comparison, and Pareto-based policy screening. The held-out set $\mathcal K^{\mathsf{eval}}$ does not participate in policy selection before the development procedure has been completed and frozen, and its results are used only for independent final evaluation of the frozen candidate policies. The shared generation rules and the separation of any extrapolation experiments are described in Supplementary Methods, Section 4.
+%两部分实验单元不一样，w和k，定义dev集合和val集合（实验）
+
+\paragraph{Control information, policy output and hard constraints.}
+For any $\kappa\in\mathcal K$, we retain the definitions of the target-vehicle set and the set of vehicles eligible to receive and adopt remote messages introduced above, denoted by
+$\mathcal V_{\kappa}^{\mathsf{tgt}}$
+and
+$\mathcal V_{\kappa}^{\mathsf{msg}}$,
+respectively. We further define the subset of vehicles that are also eligible for direct longitudinal control as
+\begin{equation}
+\mathcal V_{\kappa}^{\mathsf{ctrl}}
+\subseteq
+\mathcal V_{\kappa}^{\mathsf{msg}}
+\subseteq
+\mathcal V_{\kappa}^{\mathsf{tgt}} .
+\label{eq:stage2_vehicle_sets}
+\end{equation}
+Only vehicles in $\mathcal V_{\kappa}^{\mathsf{ctrl}}$ directly receive control outputs from the \textit{Stage II} policy. Other target vehicles do not receive direct control requests from this policy, although their motion states and risk still contribute to the aggregate evaluation of the target region. For a controlled vehicle
+$v\in\mathcal V_{\kappa}^{\mathsf{ctrl}}$,
+let
+$\mathcal I_{v,t}^{\mathsf{loc}}$
+denote the local longitudinal traffic information available to the vehicle at time $t$. The complete specification of this local information is given in Supplementary Methods, Section 4.
+%保持目标车辆和接收车辆的定义，引入控制车辆的定义，以及控制车辆能够掌控的信息集合。
+
+For candidate control policies that are permitted to use remote risk information, let
+$\mathcal I_{v,t}^{\mathsf{ctrl}}$
+denote the complete set of information actually available to vehicle $v$ for control decision-making at time $t$. This set consists of the local information
+$\mathcal I_{v,t}^{\mathsf{loc}}$
+together with the pre-specified decision-relevant payloads of specified risk messages that have been adopted by time $t$; messages that have not yet been delivered or adopted, future traffic states, and post hoc outcomes are not included in the current control information. Let $\pi$ denote a longitudinal control policy. The requested longitudinal control input is then generated as
+\begin{equation}
+x_{v,t}^{\mathsf{cmd}}
+=
+\pi\!\left(
+\mathcal I_{v,t}^{\mathsf{ctrl}}
+\right).
+\label{eq:stage2_policy}
+\end{equation}
+In \textit{Stage II}, $x_{v,t}^{\mathsf{cmd}}$ specifies the longitudinal acceleration requested by the policy and is not equivalent to the actual longitudinal acceleration $a_{v,t}$ subsequently observed for the vehicle. The requested control is processed through the fixed execution mechanism to produce the executed control $x_{v,t}^{\mathsf{act}}$, which then affects vehicle motion through the vehicle dynamics (Supplementary Methods, Section 4).
+%Ctrl完整信息集合定义=Loc信息+决策相关的payload，然后就可以产生控制命令，进而产生真正的控制（这个前面说了）
+%x 在两个阶段的物理含义不同，已按阶段分别说明
+
+Under the control-policy definition above, not every decision rule mapping $\mathcal I_{v,t}^{\mathsf{ctrl}}$ to $x_{v,t}^{\mathsf{cmd}}$ is admissible for subsequent optimisation. The execution mechanism that converts a requested control into the observed acceleration is fixed and common to all candidate policies (Supplementary Methods, Section 4). The hard constraints below act on the requested control input and on the information a policy is allowed to use, and are evaluated against the observed vehicle state. The requested control input and the resulting actual acceleration, $a_{v,t}=x_{v,t}^{\mathsf{act}}$, must satisfy the pre-specified interface bounds (Supplementary Methods, Section 4). To further limit excessively abrupt changes between consecutive control instants, the actual longitudinal jerk of vehicle $v$ at time $t$ is defined as
+\[
+j_{v,t}
+=
+\frac{
+a_{v,t}-a_{v,t-\Delta t}
+}{
+\Delta t
+},
+\]
+and must satisfy the pre-specified longitudinal jerk bounds
+\begin{equation}
+\underline{j}
+\le
+j_{v,t}
+\le
+\overline{j},
+\label{eq:stage2_jerk_bound}
+\end{equation}
+where $\Delta t$ is the control step of the policy, and $\underline{j}$ and $\overline{j}$ are the allowable lower and upper jerk bounds. In addition to these execution constraints, a controlled vehicle and its valid leader must satisfy the pre-specified longitudinal safety condition whenever the leader is valid; vehicle--time observations classified as not applicable under the state classification above impose no gap constraint, whereas those classified as not measurable are recorded as unverified rather than as satisfying the condition, and are handled by the frozen feasibility rules
+\begin{equation}
+g_t^{(v'\rightarrow v)}
+\ge
+g^{\mathsf{safe}}
+\!\left(
+u_{v,t},
+\Delta u_t^{(v'\rightarrow v)}
+\right),
+\label{eq:stage2_safety_bound}
+\end{equation}
+where $g^{\mathsf{safe}}(\cdot)$ denotes the minimum allowable safety gap determined from the current longitudinal motion state, with $u_{v,t}$, $\Delta u_t^{(v'\rightarrow v)}$ and valid-leader matching as defined above. The condition in Eq.~\eqref{eq:stage2_safety_bound} prevents a policy from obtaining apparent performance gains by entering longitudinal safety states that are prohibited a priori. Finally, remote risk information may enter the current control decision only after it has been adopted by the target vehicle,
+\begin{equation}
+q\in\mathcal I_{v,t}^{\mathsf{ctrl}}
+\quad\Longrightarrow\quad
+t_{q,v}^{\mathsf{adopt}}\le t ,
+\label{eq:stage2_info_bound}
+\end{equation}
+where $q$ denotes a risk message and adoption retains the definition introduced above. Together, these constraints and the fixed execution mechanism define the admissible policy set $\Pi^{\mathsf{adm}}$ (formal definition in Supplementary Methods, Section 4). Admissibility is therefore a policy-level property that is not determined retrospectively by inspecting outcomes in $\mathcal K^{\mathsf{eval}}$.
+%引出各个硬约束：x，a，j（jerk），安全指标；以及这个消息q的因果性，以及这个可行的策略集合
+
+Handling of hard-constraint violations during development is described in Supplementary Methods, Section 4; their treatment in the final evaluation is specified below.
+%硬约束违反的处理情况，在两个集合的处理方式不同；
+
+\paragraph{Risk, efficiency and ride-comfort objectives.}
+Within the admissible policy set $\Pi^{\mathsf{adm}}$, \textit{Stage II} evaluates control policies along three distinct dimensions: target-region risk, traffic efficiency, and longitudinal ride comfort of directly controlled vehicles. The risk objective serves a different role from the longitudinal safety constraints defined above: the safety constraints specify states that a policy is not permitted to enter, whereas the risk objective further distinguishes the aggregate target-region risk produced by different policies that satisfy the pre-specified hard constraints and feasibility rules. To maintain consistency with \textit{Stage I}, \textit{Stage II} uses the same risk-measurement, target-vehicle eligibility, and regional-aggregation rules defined above, together with a fixed outcome window anchored to the establishment time of the specified source-risk event identified in the reference run of $\kappa$ that receives no remote information in its control input, and applied unchanged to the paired candidate run. For control experimental unit $\kappa$, let the corresponding evaluation window be denoted by $\mathcal T_{\kappa}^{\mathsf{out}}$. The risk objective of policy $\pi$ in experimental unit $\kappa$ is defined as
+\begin{equation}
+J_{\kappa}^{\mathsf{risk}}(\pi)
+=
+R_{\kappa}^{\mathsf{tgt}}(\pi),
+\label{eq:stage2_risk_obj}
+\end{equation}
+where $R_{\kappa}^{\mathsf{tgt}}(\pi)$ denotes the aggregate target-region risk evaluated over $\mathcal T_{\kappa}^{\mathsf{out}}$ using the common risk rules defined above. As in \textit{Stage I}, this quantity is an interval $[R_{\kappa}^{\mathsf{tgt,L}}(\pi),R_{\kappa}^{\mathsf{tgt,U}}(\pi)]$; the policy comparison uses the upper bound $R_{\kappa}^{\mathsf{tgt,U}}(\pi)$, so that a policy is never credited with a risk reduction that could be an artefact of unresolved vehicle states, and both bounds are reported. Lower values of $J_{\kappa}^{\mathsf{risk}}(\pi)$ therefore correspond to lower target-region risk.
+%三个方向评估：目标区域风向，交通效率，纵向跟驰的舒适性；提出Toutk，目标区域风险J
+
+Traffic efficiency is treated as a second evaluation dimension, distinct from target-region risk and control comfort. For control experimental unit $\kappa$ and policy $\pi$, let the efficiency objective evaluated according to the pre-specified efficiency-assessment rules be denoted by
+\[
+J_{\kappa}^{\mathsf{eff}}(\pi).
+\]
+To maintain a common minimisation convention in the multi-objective formulation, the final efficiency measure is transformed by a pre-specified rule so that lower values of $J_{\kappa}^{\mathsf{eff}}(\pi)$ indicate better traffic efficiency. The measure, its directional transformation, the evaluated population and the aggregation form are fixed in the \textit{Stage II Protocol Lock} before formal experiments; the candidate measures, the transformation rule and the selection procedure are listed in Supplementary Methods, Section 5.
+%J越低效率越高，J是效率导向还是成本导向的；
+
+Ride comfort is evaluated from the mean squared actual longitudinal jerk of directly controlled vehicles. Only controlled vehicle--time observations for which the vehicle remains within the target region at both the current and immediately preceding time steps, and therefore has a valid consecutive state pair, are included in the calculation. We define
+\begin{equation}
+J_{\kappa}^{\mathsf{comf}}(\pi)
+=
+\underset{
+\substack{
+t\in\mathcal T_{\kappa}^{\mathsf{out}},\,
+v\in\mathcal V_{\kappa}^{\mathsf{ctrl}}\\
+I_{\mathcal R^{\mathsf{tgt}}}(v,t)=1,\,
+I_{\mathcal R^{\mathsf{tgt}}}(v,t-\Delta t)=1
+}
+}{
+\operatorname{mean}
+}
+j_{v,t}^{2}(\pi).
+\label{eq:stage2_comf_obj}
+\end{equation}
+Thus, control smoothness is measured by the mean squared actual longitudinal jerk over valid observations within the evaluation window. Lower values of $J_{\kappa}^{\mathsf{comf}}(\pi)$ indicate smoother longitudinal acceleration changes in directly controlled vehicles. This objective distinguishes ride comfort among policies that satisfy the hard jerk constraints specified in Eq.~\eqref{eq:stage2_jerk_bound}. Experimental units with no valid consecutive observation are handled by the pre-specified rule in Supplementary Methods, Section 5 and are not dropped from the evaluation.
+%舒适度的评估，由加速度变化量评估
+
+During policy development, the experimental-unit-level risk, efficiency, and comfort outcomes are aggregated into policy-level objectives using only the development set $\mathcal K^{\mathsf{dev}}$. Because formal \textit{Stage II} experiments may include different traffic states, scenario types, or experimental strata, the aggregation across experimental units is not assumed a priori to be a simple unweighted mean. Let $\mathcal A_{\mathcal K^{\mathsf{dev}}}$ denote the development-set aggregation operator to be specified and frozen before formal \textit{Stage II} experiments. For
+$d\in\{\mathsf{risk},\mathsf{eff},\mathsf{comf}\}$,
+the overall objective of policy $\pi$ in evaluation dimension $d$ over the development set is defined as
+\begin{equation}
+J^{d,\mathsf{dev}}(\pi)
+=
+\mathcal A_{\mathcal K^{\mathsf{dev}}}
+\left(
+\left\{
+J_{\kappa}^{d}(\pi):
+\kappa\in\mathcal K^{\mathsf{dev}}
+\right\}
+\right).
+\end{equation}
+The three-objective evaluation vector used during policy development is therefore
+\begin{equation}
+\bm J^{\mathsf{dev}}(\pi)
+=
+\left(
+J^{\mathsf{risk,dev}}(\pi),
+J^{\mathsf{eff,dev}}(\pi),
+J^{\mathsf{comf,dev}}(\pi)
+\right).
+\label{eq:stage2_objective_vector}
+\end{equation}
+%聚合算子，把前面的三个合起来
+
+The specific form of $\mathcal A_{\mathcal K^{\mathsf{dev}}}$ is determined according to the structure of the \textit{Stage II} scenarios and the composition of the experimental units before formal \textit{Stage II} experiments, and is incorporated into the \textit{Protocol Lock}. The admissible forms of the aggregation operator are described in Supplementary Methods, Section 5. The corresponding experimental-unit weights, scenario strata, and aggregation rules are fixed in advance and are not adjusted post hoc according to the magnitude of risk improvement achieved by a policy, its Pareto position, or subsequent final-evaluation results. The same scenario-weight structure is also maintained across the risk, efficiency, and comfort objectives.
+%A的结构，就是预先定义，按照不同的加权方式；然后就是是预先固定的
+
+\paragraph{Multi-objective optimisation and Pareto screening.}
+We do not assign predefined relative weights to the three objectives of risk, efficiency, and comfort, nor do we collapse them into a single weighted performance score. Policy development and Pareto screening are conducted exclusively on $\mathcal K^{\mathsf{dev}}$ by solving
+\begin{equation}
+\underset{\pi\in\Pi^{\mathsf{adm}}}{\operatorname{minimise}}
+\quad
+\bm J^{\mathsf{dev}}(\pi).
+\label{eq:stage2_pareto}
+\end{equation}
+Because the objectives may conflict, we identify the non-dominated policies using Pareto dominance: a candidate policy dominates another if it is no worse in all three development-set objectives of risk, efficiency, and comfort and is strictly better in at least one of them. The candidate policy or candidate-policy set carried forward to independent final evaluation is selected solely on the basis of results from $\mathcal K^{\mathsf{dev}}$ and the pre-specified screening rules, and is frozen before any outcomes from $\mathcal K^{\mathsf{eval}}$ are accessed.
+%权重和帕累托筛选不是随便选的；非支配策略；策略集
+
+\paragraph{Paired evaluation against local-information reference policies.}
+After policy development has been completed and the candidate policies for evaluation have been frozen, \textit{Stage II} conducts the final paired evaluation on the independently held-out set $\mathcal K^{\mathsf{eval}}$. For each $\kappa\in\mathcal K^{\mathsf{eval}}$ and each frozen candidate remote-information control policy $\pi\in\Pi^{\mathsf{adm}}$, we construct a matched local-information reference policy $\pi^{\mathsf{loc}}$. This reference policy reuses the candidate policy's fitted parameters and differs from it only in its input: the remote-information payloads are withheld and the decision is taken on the local longitudinal traffic information available to the vehicle at that time, $\mathcal I_{v,t}^{\mathsf{loc}}$. It therefore shares the control structure, control interface, safety handling, execution mechanism, and hard constraints of the candidate policy, and it is not retrained on $\mathcal K^{\mathsf{dev}}$ or on any other data, so that the paired comparison isolates the contribution of the remote payload alone. Its control law is
+\begin{equation}
+x_{v,t}^{\mathsf{cmd,loc}}
+=
+\pi^{\mathsf{loc}}
+\!\left(
+\mathcal I_{v,t}^{\mathsf{loc}}
+\right).
+\label{eq:stage2_local_policy}
+\end{equation}
+
+%策略开发完成和候选评估策略冻结之后，提出Π Loc，就是只用本地的信息
+Both runs share the same message-generation, communication and delivery protocol, with paired stochastic processes (Supplementary Methods, Section 5). The key difference between the two policies lies at the interface through which messages enter vehicle control decisions. Under the candidate remote-information policy, messages satisfying the adoption rules may enter $\mathcal I_{v,t}^{\mathsf{ctrl}}$ and contribute to the current control decision. Under $\pi^{\mathsf{loc}}$, by contrast, remote messages retain their generation, transmission, and delivery records but are not accepted as valid control inputs; they therefore do not constitute actual adoption as defined in this study and do not enter $\mathcal I_{v,t}^{\mathsf{loc}}$. The two policies therefore differ in whether the specified remote risk information enters the control decision, and not in whether the communication channel is available or messages can reach the vehicle.
+%两种策略的差别，就是远端的消息是否用于控制
+
+
+The two runs are initialised independently but from matched system states, using the paired stochastic processes specified in Supplementary Methods, Section 5. Once the policy-dependent control decisions begin to differ, divergence in vehicle trajectories, subsequent message states, and risk outcomes arising from whether remote information enters the control decision is treated as part of the policy effect and is not required to remain matched.
+%两个策略运行是独立初始化的，但是初始条件相同，后续效应就无需保持一致了
+
+For each frozen candidate policy, \textit{Stage II} evaluates
+$J_{\kappa}^{\mathsf{risk}}$,
+$J_{\kappa}^{\mathsf{eff}}$,
+and
+$J_{\kappa}^{\mathsf{comf}}$
+over all experimental units in
+$\mathcal K^{\mathsf{eval}}$
+using the common rules defined above. If a candidate policy violates any pre-specified hard constraint in a final-evaluation run, the violation is recorded and included in the final assessment according to the frozen feasibility rules. Failed runs are not discarded, the policy is not retuned and re-evaluated on the same evaluation unit, and evaluation outcomes are not used to return to the development stage and modify the policy. For candidate policies whose runs exhibit no violation that the pre-specified feasibility rules classify as unacceptable, we further report the paired differences in risk, efficiency, and comfort relative to the matched local-information reference policy $\pi^{\mathsf{loc}}$, together with the between-unit variability and corresponding statistical uncertainty.
+%对于固定好的policy进行评估；如果违反规则就标记，满足的就继续和Loc策略对比
+
+Scenario-level aggregation in the final evaluation follows the scenario strata, weight structure, and aggregation principles frozen before any outcomes from $\mathcal K^{\mathsf{eval}}$ are examined. The final-evaluation objectives $J^{d,\mathsf{eval}}(\pi)$ for $d\in\{\mathsf{risk},\mathsf{eff},\mathsf{comf}\}$ are obtained by applying the same pre-specified aggregation operator and scenario-weight structure to $\mathcal K^{\mathsf{eval}}$ (Supplementary Methods, Section 5) and are collected into the vector $\bm J^{\mathsf{eval}}(\pi)$; the two sets differ in their input units, not in their aggregation rules.
+Final evaluation does not require any single policy to achieve the best performance across all three objectives. Instead, the risk, efficiency, and comfort outcomes of the frozen candidate policies on the independent evaluation set, together with their statistical uncertainty, are used to determine what reproducible control benefits remote risk information can provide and what corresponding costs or trade-offs accompany those benefits. If the independent evaluation yields no feasible or stable control improvement, this result constrains only the practical exploitability of the identified information effect under the current control design and experimental conditions; it does not retrospectively invalidate the
+\textit{Effect}, \textit{Attribution}, or \textit{Temporal precedence} established in \textit{Stage I}.
+%Kdev用来开发策略，而Keval用来得到最终的控制性能；最终不一定保证单个策略最优，而是去决定这个远端的信息能够提供什么可以复现的收益以及相应的花费的权衡；如果没有得到好的结果，不能改变StageI的结论
+
+\subsection*{Calibration, validation and Protocol Lock}
+%\subsection*{校准、验证与分析协议冻结}
+
+\subsection*{Statistical analysis and uncertainty assessment}
+%\subsection*{统计分析与不确定性评估}
+
+\section*{Data availability}
+%The NGSIM, pNEUMA and SPMD datasets analysed in this study are available from their respective data providers as described in the corresponding dataset references. Data generated from the simulation experiments and processed data supporting the findings of this study will be archived in a public repository, with persistent access information provided in the final version of the manuscript.
+
+\section*{Code availability}
+% The project repository is currently publicly available at:
+% https://github.com/yys806/aad-traffic-risk-propagation
+%
+% Final wording will be completed after the analysis code and the
+% reproducible version corresponding to the reported results are frozen.
+
+
+
+\begin{thebibliography}{19}
+\providecommand{\natexlab}[1]{#1}
+\providecommand{\url}[1]{\texttt{#1}}
+\expandafter\ifx\csname urlstyle\endcsname\relax
+  \providecommand{\doi}[1]{doi: #1}\else
+  \providecommand{\doi}{doi: \begingroup \urlstyle{rm}\Url}\fi
+
+\bibitem[Saberi et~al.(2020)Saberi, Hamedmoghadam, Ashfaq, Hosseini, Gu,
+  Shafiei, Nair, Dixit, Gardner, Waller, and Gonz{\'a}lez]{saberi2020contagion}
+Meead Saberi, Homayoun Hamedmoghadam, Mudabber Ashfaq, Seyed~Amir Hosseini,
+  Ziyuan Gu, Sajjad Shafiei, Divya~J. Nair, Vinayak Dixit, Lauren Gardner,
+  S.~Travis Waller, and Marta~C. Gonz{\'a}lez.
+\newblock A simple contagion process describes spreading of traffic jams in
+  urban networks.
+\newblock \emph{Nature Communications}, 11:\penalty0 1616, 2020.
+\newblock \doi{10.1038/s41467-020-15353-2}.
+
+\bibitem[Duan et~al.(2023)Duan, Zeng, Serok, Li, Blumenfeld~Lieberthal, Huang,
+  and Havlin]{duan2023bottlenecks}
+Jinxiao Duan, Guanwen Zeng, Nimrod Serok, Daqing Li, Efrat
+  Blumenfeld~Lieberthal, Hai-Jun Huang, and Shlomo Havlin.
+\newblock Spatiotemporal dynamics of traffic bottlenecks yields an early signal
+  of heavy congestions.
+\newblock \emph{Nature Communications}, 14:\penalty0 8002, 2023.
+\newblock \doi{10.1038/s41467-023-43591-7}.
+
+\bibitem[Sugiyama et~al.(2008)Sugiyama, Fukui, Kikuchi, Hasebe, Nakayama,
+  Nishinari, Tadaki, and Yukawa]{sugiyama2008jam}
+Yuki Sugiyama, Minoru Fukui, Macoto Kikuchi, Katsuya Hasebe, Akihiro Nakayama,
+  Katsuhiro Nishinari, Shin-ichi Tadaki, and Satoshi Yukawa.
+\newblock Traffic jams without bottlenecks---experimental evidence for the
+  physical mechanism of the formation of a jam.
+\newblock \emph{New Journal of Physics}, 10\penalty0 (3):\penalty0 033001,
+  2008.
+\newblock \doi{10.1088/1367-2630/10/3/033001}.
+
+\bibitem[Peng et~al.(2026)Peng, Yu, Bao, Lu, Chen, and Wang]{peng2026beyond}
+Zishan Peng, Bo~Yu, Shan Bao, Wenjie Lu, Yuren Chen, and Junhua Wang.
+\newblock The state-dependent causal effect of a {V2X}-based
+  beyond-line-of-sight warning system on young driver response: A causal
+  machine learning approach.
+\newblock \emph{Accident Analysis \& Prevention}, 235:\penalty0 108642, 2026.
+\newblock \doi{10.1016/j.aap.2026.108642}.
+
+\bibitem[Luo et~al.(2026)Luo, Li, Bhaskar, Ngoduy, Elhenawy, and
+  Glaser]{luo2026crm}
+Y.~Luo, X.~Li, A.~Bhaskar, D.~Ngoduy, M.~Elhenawy, and S.~Glaser.
+\newblock Enhancing vehicle platoon safety assessment: A novel cascading risk
+  measure.
+\newblock \emph{Accident Analysis \& Prevention}, 2026.
+\newblock \doi{10.1016/j.aap.2025.108360}.
+
+\bibitem[Sun and Tan(2020)]{sun2020lookahead}
+Yi~Sun and Changhui Tan.
+\newblock On a class of new nonlocal traffic flow models with look-ahead rules.
+\newblock \emph{Physica D: Nonlinear Phenomena}, 413:\penalty0 132663, 2020.
+\newblock \doi{10.1016/j.physd.2020.132663}.
+
+\bibitem[Huang and Du(2022)]{huang2022nonlocal}
+Kuang Huang and Qiang Du.
+\newblock Stability of a nonlocal traffic flow model for connected vehicles.
+\newblock \emph{SIAM Journal on Applied Mathematics}, 82\penalty0 (1):\penalty0
+  221--243, 2022.
+\newblock \doi{10.1137/20M1355732}.
+
+\bibitem[Wang et~al.(2019)Wang, Peeta, Lu, and Li]{wang2019infoflow}
+Jian Wang, Srinivas Peeta, Lili Lu, and Tao Li.
+\newblock Multiclass information flow propagation control under
+  vehicle-to-vehicle communication environments.
+\newblock \emph{Transportation Research Part B: Methodological}, 129:\penalty0
+  96--121, 2019.
+\newblock \doi{10.1016/j.trb.2019.09.005}.
+
+\bibitem[Wang et~al.(2025)Wang, Wang, Song, Chen, Guo, Li, Li, and
+  Huang]{wang2025delays}
+Jingyao Wang, Huinian Wang, Jian Song, Xingyu Chen, Jinghua Guo, Keqiang Li,
+  Xunrui Li, and Bowen Huang.
+\newblock Knowledge-guided self-learning control strategy for mixed vehicle
+  platoons with delays.
+\newblock \emph{Nature Communications}, 16:\penalty0 7705, 2025.
+\newblock \doi{10.1038/s41467-025-62597-x}.
+
+\bibitem[Razzaghpour et~al.(2023)Razzaghpour, Valiente, Zaman, and
+  Fallah]{razzaghpour2023controlaware}
+Mahdi Razzaghpour, Rodolfo Valiente, Mahdi Zaman, and Yaser~P. Fallah.
+\newblock Predictive model-based and control-aware communication strategies for
+  cooperative adaptive cruise control.
+\newblock \emph{IEEE Open Journal of Intelligent Transportation Systems},
+  4:\penalty0 232--243, 2023.
+\newblock \doi{10.1109/OJITS.2023.3259283}.
+
+\bibitem[Wang et~al.(2024{\natexlab{a}})Wang, Xu, Zhao, Li, and
+  Jiang]{wang2024topology}
+Xu~Wang, Chuan Xu, Xinyu Zhao, Haibo Li, and Xinguo Jiang.
+\newblock Stability and safety analysis of connected and automated vehicle
+  platoon considering dynamic communication topology.
+\newblock \emph{IEEE Transactions on Intelligent Transportation Systems},
+  25:\penalty0 13442--13452, 2024{\natexlab{a}}.
+\newblock \doi{10.1109/TITS.2024.3398111}.
+
+\bibitem[Wang et~al.(2024{\natexlab{b}})Wang, Ge, Wang, Prato, Chen, and
+  Niu]{wang2024conflict}
+Tao Wang, Ying-En Ge, Yongjie Wang, Carlo~G. Prato, Wenqiang Chen, and Yuchen
+  Niu.
+\newblock A conflict risk graph approach to modeling spatio-temporal dynamics
+  of intersection safety.
+\newblock \emph{Transportation Research Part C: Emerging Technologies},
+  169:\penalty0 104874, 2024{\natexlab{b}}.
+\newblock \doi{10.1016/j.trc.2024.104874}.
+
+\bibitem[Bliss and Acton(2003)]{bliss2003alarm}
+James~P. Bliss and Sarah~A. Acton.
+\newblock Alarm mistrust in automobiles: How collision alarm reliability
+  affects driving.
+\newblock \emph{Applied Ergonomics}, 34\penalty0 (6):\penalty0 499--509, 2003.
+\newblock \doi{10.1016/j.apergo.2003.07.003}.
+
+\bibitem[{U.S. Department of Transportation Federal Highway
+  Administration}(2016)]{ngsim2016dataset}
+{U.S. Department of Transportation Federal Highway Administration}.
+\newblock Next generation simulation (ngsim) vehicle trajectories and
+  supporting data.
+\newblock Dataset, 2016.
+
+\bibitem[Coifman and Li(2017)]{coifman2017ngsim}
+Benjamin Coifman and Lijun Li.
+\newblock A critical evaluation of the next generation simulation (ngsim)
+  vehicle trajectory dataset.
+\newblock \emph{Transportation Research Part B: Methodological}, 105:\penalty0
+  362--377, 2017.
+\newblock \doi{10.1016/j.trb.2017.09.018}.
+
+\bibitem[Barmpounakis and Geroliminis(2020)]{barmpounakis2020pneuma}
+Emmanouil Barmpounakis and Nikolas Geroliminis.
+\newblock On the new era of urban traffic monitoring with massive drone data:
+  The pneuma large-scale field experiment.
+\newblock \emph{Transportation Research Part C: Emerging Technologies},
+  111:\penalty0 50--71, 2020.
+\newblock \doi{10.1016/j.trc.2019.11.023}.
+
+\bibitem[Barmpounakis and Geroliminis(2024)]{pneuma2024dataset}
+Emmanouil Barmpounakis and Nikolas Geroliminis.
+\newblock pneuma dataset.
+\newblock Zenodo, 2024.
+
+\bibitem[{U.S. Department of Transportation}(2014)]{spmd2014dataset}
+{U.S. Department of Transportation}.
+\newblock Safety pilot model deployment data.
+\newblock Dataset, 2014.
+
+\bibitem[Lopez et~al.(2018)Lopez, Behrisch, Bieker-Walz, Erdmann,
+  Fl{\"o}tter{\"o}d, Hilbrich, L{\"u}cken, Rummel, Wagner, and
+  Wie{\ss}ner]{lopez2018sumo}
+Pablo~Alvarez Lopez, Michael Behrisch, Laura Bieker-Walz, Jakob Erdmann,
+  Yun-Pang Fl{\"o}tter{\"o}d, Robert Hilbrich, Leonhard L{\"u}cken, Johannes
+  Rummel, Peter Wagner, and Evamarie Wie{\ss}ner.
+\newblock Microscopic traffic simulation using sumo.
+\newblock In \emph{2018 21st International Conference on Intelligent
+  Transportation Systems (ITSC)}, pages 2575--2582. IEEE, 2018.
+\newblock \doi{10.1109/ITSC.2018.8569938}.
+
+\end{thebibliography}
+
+\section*{Acknowledgements}
+% 致谢与资助信息待写。
+
+\section*{Author contributions}
+% 作者贡献声明待写。
+
+\section*{Competing interests}
+The author declares no competing interests.
+
+\section*{Figure legends}
+% 图题与图注待写。
+
+\section*{Tables}
+% 表格待写。
+
+\end{document}

@@ -91,8 +91,9 @@ class ControllerHook:
                  blind_permit=False,
                  x_src_true=None,
                  v2_control=False,
+                 v2_no_brake=False,
                  t_adv=20.0,
-                 w_tail=-10.0,
+                 w_tail=-3.18,
                  oracle_tail=False,
                  tau_comm=0.0,
                  loss=0.0,
@@ -120,6 +121,7 @@ class ControllerHook:
         # 收到消息的车按「消息里的位置/车速/事件时刻」估队尾与到达时刻，
         # 到点才换道；换不了就按距离兜底减速。坐标真正进入决策。
         self.v2_control = bool(v2_control)
+        self.v2_no_brake = bool(v2_no_brake)   # 2026-12-09：B1 臂用，关掉 ETA≤2s 兜底减速
         self.t_adv = float(t_adv)        # 提前多少秒准备换道
         self.w_tail = float(w_tail)      # 队尾传播速度（m/s，负=向上游）
         # Oracle 臂：直接用仿真器里的真实队尾（速度<5 的最上游位置），作为信息完美的上界
@@ -139,7 +141,8 @@ class ControllerHook:
         # "chase" 模式（规格 0.7.9）：每 1 s 重发，发给 0<d<=r_msg 且尚未激活的车，
         # 减速按「到预测队尾的距离」每帧重算。
         self.msg_period = 1.0          # 重发周期（秒）
-        self.w_tail = -3.18            # 队尾激波速度（m/s，负=向上游），由基本图算出
+        # 2026-12-09 修复缺陷 1：原第 144 行无条件覆写 self.w_tail = -3.18，使第 126 行
+        # 传入的构造参数失效。现删除该覆写，改由构造参数 w_tail（默认 -3.18）控制。
         self.tail_x0 = None            # t_evt 时刻源车位置（队尾锚点）
         self.tail_t0 = None            # t_evt
         self.v_queue_chase = float(ctl.config.v_queue)   # 唯一来源 ControllerConfig.v_queue（r21 缺陷一）
@@ -651,7 +654,11 @@ class ControllerHook:
                 if int(lane[_vid]) != int(_m["lane_src"]):
                     self.v2_msg.pop(_vid, None)     # 已不在被堵车道
                     continue
-                _est = _m["x_src"] + (_m["v_src"] + self.w_tail) * max(0.0, t - _m["t_evt"])
+                # 2026-12-09 修复缺陷 2：原公式 _est = x_src + (v_src + w_tail) * Δt，
+                # 而 v_src 是消息生成时刻（t=20.0）源车的瞬时速度 21.75 m/s（尚未刹车），
+                # 导致队尾预测点以 +18.57 m/s 向前移动。队尾位置应只由激波传播决定：
+                #   _est = x_src + w_tail * Δt   （w_tail 为负 → 队尾向上游后退）
+                _est = _m["x_src"] + self.w_tail * max(0.0, t - _m["t_evt"])
                 if self.oracle_tail and self.period:
                     _slow = np.where(v < 5.0)[0]
                     if len(_slow) > 0:
@@ -664,18 +671,27 @@ class ControllerHook:
                 if _D <= 0.0:
                     continue                         # 已越过事件点
                 _eta = _D / max(float(v[_vid]) - self.w_tail, 1e-3)
-                if _eta <= self.t_adv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
-                    self.lc_out.setdefault(int(_vid), float(t))
+                # 2026-12-09 修复缺陷 5：原代码为 if(ETA≤20 换道) / elif(ETA≤2 兜底)，
+                # 因 ETA≤2 必满足 ETA≤20，elif 永不执行（3272 条日志零 kind="fb"）。
+                # 现改为「先判兜底、再判换道」：ETA≤2 说明已来不及换道，应减速。
+                if _eta <= 2.0 and int(_vid) not in self.v2_triggered and not self.v2_no_brake:
+                    # 来不及换道：按距离兜底减速，但不超过阈值的 50%
+                    # 2026-12-09 修复缺陷 7：原用 _m["v_src"]（消息生成时刻的源车瞬时速度
+                    # 21.75 m/s，尚未刹车），导致 (v - 21.75)^2 极小、减速量近乎为零。
+                    # 改用事件稳态排队速度 MSG_QUEUE_SPEED（3.0 m/s），符合消息语义。
+                    _a = -(float(v[_vid]) - MSG_QUEUE_SPEED) ** 2 / (2.0 * max(_D - 5.0, 1.0))
+                    _a = max(_a, -0.5 * 3.4)
+                    a_exec[_vid] = min(a_exec[_vid], _a)
+                    self.v2_triggered.add(int(_vid))
+                    self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
+                                            a=float(_a), kind="fb"))
+                elif _eta <= self.t_adv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
+                    # 2026-12-09 修复缺陷 4：v1 用 t + tau_react，v2 原用 t（立即），
+                    # 导致 A1 与 V2A1 的差异混入「1 秒反应延迟」。现统一为 t + tau_react。
+                    self.lc_out.setdefault(int(_vid), float(t) + self.tau_react)
                     self.v2_triggered.add(int(_vid))
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             eta=float(_eta), kind="lc"))
-                elif _eta <= 2.0 and int(_vid) not in self.v2_triggered:
-                    # 来不及换道：按距离兜底减速，但不超过阈值的 50%
-                    _a = -(float(v[_vid]) - _m["v_src"]) ** 2 / (2.0 * max(_D - 5.0, 1.0))
-                    _a = max(_a, -0.5 * 3.4)
-                    a_exec[_vid] = min(a_exec[_vid], _a)
-                    self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
-                                            a=float(_a), kind="fb"))
         return a_exec
 
 

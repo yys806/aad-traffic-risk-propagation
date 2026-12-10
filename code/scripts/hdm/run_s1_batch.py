@@ -33,7 +33,7 @@ HDM = r"D:/shen/TJU/AAD/code/scripts/hdm"
 if HDM not in sys.path:
     sys.path.insert(0, HDM)
 
-BASE = dict(obs=300.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0,
+BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0,
             lane_change=True, controller=True, msg_mode="lanechange",
             hook_kw={"tau_react": 1.0}, lc_skip_mobil=False,
             lc_gap_min=25.0, lc_ttc_min=4.0)
@@ -47,6 +47,11 @@ ARMS = {
     # 唯一差别是「筛选依据是否与真实堵点有关」。
     "Aw": dict(run_arm="11b", random_target=True,
                hook_kw={"rt_lo": 400.0, "rt_hi": 1500.0}),
+    # R-v2（2026-12-09，0.6.0 第一步）：与 Aw 完全同范围（400–1500 m 随机抽等量车），
+    # 唯一差别是把 v1 控制器换成 v2（ETA≤20s 才触发换道）。用于回答
+    # 「Aw 的 0.869 是随机抽车造成，还是 v1 控制器造成」。
+    "R_v2": dict(run_arm="11b", random_target=True,
+                 hook_kw={"rt_lo": 400.0, "rt_hi": 1500.0, "v2_control": True}),
     "Ap": dict(run_arm="11b", msg_kind="PLACEBO"),
     "B1": dict(run_arm="01", msg_kind="RISK"),
     "B0": dict(run_arm="00"),
@@ -61,13 +66,36 @@ ARMS = {
     "Ar": dict(run_arm="10"),
     # ---- 控制器 v2（2026-12-07）：让消息内容真正进入决策 ----
     "V2A1": dict(run_arm="11b", hook_kw={"v2_control": True}),
+    # B1_nobrake（2026-12-09，原名 B1，因与第 56 行既有 B1 臂重名而改名）：
+    # v2 但关掉 ETA≤2s 兜底减速。**注：经 0.6.8 审计，该兜底分支因 if/elif 优先级
+    # 永不执行（3272 条日志零 kind="fb"），故此臂与 V2A1 实质相同，暂不跑。**
+    "B1_nobrake": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_no_brake": True}),
     "V2Af": dict(run_arm="11b", msg_x_offset=600.0, hook_kw={"v2_control": True}),
     "V2Af300": dict(run_arm="11b", msg_x_offset=300.0, hook_kw={"v2_control": True}),
     "V2Af1200": dict(run_arm="11b", msg_x_offset=1200.0, hook_kw={"v2_control": True}),
+    # ---- F6（2026-12-08）：能触发的错内容臂 ----
+    # 原 V2Af 往上游偏 +600 m → 到达时间变长 → 永远超过 20 s 窗口 → 0 次换道（对照退化）。
+    # 改为往下游偏 −200 m（报「堵点更近」）→ 到达时间变短 → 会触发换道，但换在错误位置。
+    "V2AfN200": dict(run_arm="11b", msg_x_offset=-200.0, hook_kw={"v2_control": True}),
+    "V2AfN100": dict(run_arm="11b", msg_x_offset=-100.0, hook_kw={"v2_control": True}),
+    # ---- E2b 空间梯度（2026-12-09）：往上游偏 200/300/400 m，看效应是否逐渐衰减 ----
+    "V2Af200": dict(run_arm="11b", msg_x_offset=200.0, hook_kw={"v2_control": True}),
+    # 注：V2Af300 已在第 74 行定义（msg_x_offset=300.0，完全相同），此处原有一份重复定义，
+    # 2026-12-10 第 0 步断言检查发现并删除，避免后定义静默覆盖。
+    "V2Af400": dict(run_arm="11b", msg_x_offset=400.0, hook_kw={"v2_control": True}),
+    # ---- 假源对照（2026-12-08）：消息指向环上另一侧、实际无拥堵的地方 ----
+    # 收信也按假坐标筛（fake_source=True），所以收到消息的是「那一带的车」，
+    # 而不是真堵点上方的车。用来切开「真耦合」与「纯换道扰动」两个假说。
+    "V2AFake": dict(run_arm="11b", msg_x_offset=-6000.0, fake_source=True,
+                    hook_kw={"v2_control": True}),
+    # 到达时刻偏 +10 s：位置不变、时间错，用于分离「空间错」与「时间错」
+    "V2AtPlus10": dict(run_arm="11b", msg_x_offset=-400.0, hook_kw={"v2_control": True}),
     # Oracle 臂：控制器直接读真实队尾（速度<5 的最上游位置），信息完美的上界
     "V2Oracle": dict(run_arm="11b", hook_kw={"v2_control": True, "oracle_tail": True}),
     # 内容盲匹配臂：车号与真消息相同，但换道时刻±6 s 打乱（剪掉信息时机的作用）
     "A1CB": dict(run_arm="10"),
+    # Yoked 配对臂：保留时机、打乱人选（与 A1PN 互补）
+    "V2AYoked": dict(run_arm="10"),
 }
 
 
@@ -94,6 +122,14 @@ def _patch_controller():
 
 def _job(args):
     arm_name, seed, out_dir = args
+    # S4 边界扫描：旁道间距与时延由环境变量传入（子进程继承）
+    _hws = float(os.environ.get("AAD_HW_SIDE", BASE["hw_side"]))
+    _tau = float(os.environ.get("AAD_TAU_COMM", 0.0))
+    _ttc = float(os.environ.get("AAD_TTC_MIN", BASE["lc_ttc_min"]))
+    BASE["lc_ttc_min"] = _ttc
+    BASE["warm"] = float(os.environ.get("AAD_WARM", BASE["warm"]))
+    BASE["hw_side"] = _hws
+    BASE.setdefault("hook_kw", {})["tau_comm"] = _tau
     t0 = time.time()
     try:
         import numpy as np
@@ -123,6 +159,35 @@ def _job(args):
             times = [float(e["t_start"]) for e in msg_evs]
             _r.shuffle(times)   # 时刻分布不变，只打乱「谁在哪个时刻换」
             spec["lc_plan"] = dict(zip(vehs, times))
+        # Yoked 配对臂（V2AYoked，2026-12-09 三家建议）：保留真消息的「放行时机」，
+        # 但把换道人选换成随机抽的其他源道车。与 A1PN（保留人选、打乱时机）互补，
+        # 用来分离「谁换」和「何时换」。
+        if arm_name == "V2AYoked":
+            ev_path = os.path.join(out_dir, f"V2A1_{seed}_events.json")
+            if not os.path.exists(ev_path):
+                raise RuntimeError("缺少同种子 V2A1 的换道事件表，请先跑 V2A1")
+            with open(ev_path, encoding="utf-8") as ef:
+                evs = json.load(ef)
+            msg_evs = [e for e in evs if "msg_t_recv" in e]
+            times = [float(e["t_start"]) for e in msg_evs]
+            orig = {int(e["veh_id"]) for e in msg_evs}
+            # 取同种子 A0 轨迹，筛出 t=400 帧时在源道（lane 0）的车作为候选池
+            a0_path = os.path.join(out_dir, f"A0_{seed}.npz")
+            import numpy as _np
+            if os.path.exists(a0_path):
+                _z = _np.load(a0_path)
+                _lane0 = _z["lane"][400] if _z["lane"].shape[0] > 400 else _z["lane"][0]
+                pool = [int(v) for v in range(1, _z["lane"].shape[1]) if int(_lane0[v]) == 0]
+            else:
+                pool = [v for v in range(1, 709)]
+            pool = [v for v in pool if v not in orig]
+            import random as _rnd2
+            _r2 = _rnd2.Random(seed + 7777)
+            _r2.shuffle(pool)
+            chosen = pool[:len(times)]
+            if len(chosen) < len(times):
+                raise RuntimeError(f"候选池不足：需要 {len(times)}，只有 {len(chosen)}")
+            spec["lc_plan"] = dict(zip(chosen, times))
         # 换道回放臂（Ar）：读同种子 A1 的换道事件，只回放「来自消息」的那几次
         if arm_name == "Ar":
             ev_path = os.path.join(out_dir, f"A1_{seed}_events.json")
@@ -192,7 +257,19 @@ def main():
     ap.add_argument("--arms", default="A1,A0,Aw,Ap,B1,B0")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--hw-side", type=float, default=None, help="旁车道车头间距（m），默认 80")
+    ap.add_argument("--tau-comm", type=float, default=None, help="消息通信时延（s），默认 0")
+    ap.add_argument("--ttc-min", type=float, default=None, help="换道最小 TTC（s），默认 4")
+    ap.add_argument("--warm", type=float, default=None, help="预热时长（s），默认 20")
     args = ap.parse_args()
+    if args.hw_side is not None:
+        os.environ["AAD_HW_SIDE"] = str(args.hw_side)
+    if args.tau_comm is not None:
+        os.environ["AAD_TAU_COMM"] = str(args.tau_comm)
+    if args.ttc_min is not None:
+        os.environ["AAD_TTC_MIN"] = str(args.ttc_min)
+    if args.warm is not None:
+        os.environ["AAD_WARM"] = str(args.warm)
 
     seeds = _parse_seeds(args.seeds)
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]

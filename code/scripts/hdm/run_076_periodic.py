@@ -94,12 +94,13 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None):
+def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None, fake_source=False):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
     msg_mode="gradient" = 11b 距离渐变（协议锁 v1.4 §3.2）
     """
+    warm = float(warm)
     src, opn = arm[0] == "1", arm[1] == "1"
     # 分车道密度：源车道按 hw（密，出事才堵得住），旁车道按 hw_side（疏，才有换出的空间）
     _hw_side = float(hw_side) if hw_side else float(hw)
@@ -164,17 +165,20 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         def acc_hook(**kw):
             # 源事件确立时刻记录源车状态；有消息臂在此时投递
             nonlocal msg_record
-            if msg_record is None and kw["t"] >= WARM:
+            if msg_record is None and kw["t"] >= warm:
                 msg_record = dict(x_src=float(kw["x"][0]), v_src=float(kw["v"][0]))
                 kind = (msg_kind if msg_kind is not None
                         else ("RISK" if src else "PLACEBO")) if opn else None
                 if kind is not None:
-                    msg = build_message(kind, WARM, msg_record["x_src"] + float(msg_x_offset),
+                    msg = build_message(kind, warm, msg_record["x_src"] + float(msg_x_offset),
                                         msg_record["v_src"], lane_src=int(kw["lane"][0]),
-                                        ttl=float(hold))
-                    hook.pending = (msg, WARM + DT)   # τ_msg = 1 帧（理想通信）
+                                        ttl=1.0e9)   # 2026-12-09 修复缺陷 3：原为 ttl=float(hold)=120 s，
+                                                     # 会淘汰远场车（其 _est 越跑越远、ETA 永 >20 s），
+                                                     # 到 t=140 被 pop_ttl 永久失效。改为不过期。
+                    hook.pending = (msg, warm + DT)   # τ_msg = 1 帧（理想通信）
                     # AAD S1 错源臂（Af）：载荷坐标被改过时，把真坐标交给 hook 用于筛选
-                    if float(msg_x_offset) != 0.0:
+                    # fake_source=True（假源对照）：收信也按假坐标筛，让「另一处的车」收到
+                    if float(msg_x_offset) != 0.0 and not fake_source:
                         hook.x_src_true = float(msg_record["x_src"])
             return hook(**kw)
 
@@ -187,7 +191,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
         seed=seed,
         v_target=(V_TARGET_EVENT if src else None),
         ramp=RAMP,
-        warm=WARM,
+        warm=warm,
         observe=obs,
         record=True,
         drac_log=True,
@@ -244,7 +248,7 @@ def run_one(arm, seed, obs=140.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event
     drac = np.asarray(res["max_drac"], dtype=float)[1:]
 
     # 源车位置：t_evt 那一帧的纵向坐标
-    k_src = int(round(WARM / DT))
+    k_src = int(round(warm / DT))
     hx = np.asarray(res["hist_x"], dtype=float)
     x_src = float(hx[min(k_src, hx.shape[0] - 1), 0])
 

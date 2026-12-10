@@ -1,0 +1,326 @@
+\documentclass[10pt,a4paper]{article}
+
+% =========================================================
+% Page layout
+% =========================================================
+\usepackage[
+    left=2.2cm,
+    right=2.2cm,
+    top=2.2cm,
+    bottom=2.2cm
+]{geometry}
+
+% =========================================================
+% Fonts
+% =========================================================
+% =========================================================
+% Mathematics
+% =========================================================
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{bm}
+
+% =========================================================
+% Figures and tables
+% =========================================================
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+
+% =========================================================
+% References
+% =========================================================
+\usepackage[numbers]{natbib}
+
+% =========================================================
+% Hyperlinks
+% =========================================================
+\usepackage[hidelinks]{hyperref}
+
+% =========================================================
+% General formatting
+% =========================================================
+\usepackage{setspace}
+\setstretch{1.08}
+
+\setlength{\parindent}{2em}
+\setlength{\parskip}{0pt}
+\setlength{\emergencystretch}{2em}
+
+\raggedbottom
+
+% =========================================================
+% Supplementary numbering
+% =========================================================
+
+\setcounter{figure}{0}
+\renewcommand{\thefigure}{\arabic{figure}}
+
+\setcounter{table}{0}
+\renewcommand{\thetable}{\arabic{table}}
+
+\setcounter{equation}{0}
+\renewcommand{\theequation}{\arabic{equation}}
+
+% =========================================================
+% Document
+% =========================================================
+
+\begin{document}
+
+\begin{center}
+    {\Large\bfseries Supplementary Information}
+\end{center}
+
+\vspace{0.5em}
+
+\begin{center}
+    {\large\bfseries Information-mediated action at a distance in traffic risk propagation}
+\end{center}
+
+\vspace{1em}
+
+\noindent This Supplementary Information contains Supplementary Methods 1--5, Supplementary Table 1 and Supplementary References. Equations, tables and figures are numbered within this document. Symbols and equation numbers of the form used in the main text keep the main-text numbering.
+
+% =========================================================
+% Supplementary Methods
+% =========================================================
+
+\section*{Supplementary Methods}
+
+\subsection*{1. Data preprocessing and variable extraction}
+
+\noindent This section gives the field-level preprocessing applied to the three real-world datasets introduced in the main text, together with the treatment of states that cannot support a valid car-following interaction.
+
+\textbf{Trajectory data.} For NGSIM, vehicle position, speed, acceleration, lane information and the recorded leader--follower relationships were extracted from the US-101 and Lankershim Boulevard trajectories~\cite{ngsim2016dataset,coifman2017ngsim}, and all quantities originally reported in imperial units were converted to the International System of Units. For each vehicle state with a valid leader record, the leader was matched at the same time step, and the longitudinal car-following state was reconstructed from the inter-vehicle spacing, the leader length and the two vehicle speeds. States in which the leader could not be reliably matched, the net longitudinal gap was not positive, or no closing motion was present were classified as not measurable, invalid or not applicable, respectively, and were excluded from the calibration sample rather than entered as zero-risk observations. For pNEUMA~\cite{barmpounakis2020pneuma,pneuma2024dataset}, the original vehicle-level trajectory records were converted into time-indexed vehicle states, from which vehicle type, position, speed, longitudinal acceleration, lateral acceleration and related kinematic quantities were extracted; no leader--follower relations were reconstructed from these data.
+
+\textbf{Connected-vehicle records.} The RV\_RX records of SPMD~\cite{spmd2014dataset} contain remote-vehicle identifiers, the receiving device's data-acquisition-system relative time in centiseconds since the acquisition system started, position, speed, longitudinal and lateral acceleration, and relative distance. A vehicle--device trip served as the basic analysis unit, and observations associated with the same remote vehicle were examined for temporal continuity. As stated in the main text, three properties of these records limit their use: a single record is one observation of a remote vehicle's state rather than one complete message, a temporal gap between consecutive observations cannot be interpreted as packet loss, and no validated field records whether the received information was adopted by the controller.
+
+\subsection*{2. Experimental units and run configuration}
+
+\noindent This section specifies how the four counterfactual runs that form an experimental unit $\omega$ are generated and initialised. The definitions of the experimental unit, of the four conditions and of the matching requirements are given in the main text.
+
+Each of the four runs is initialised independently and does not share vehicle states, message states or other dynamic simulation states with the others during execution. For stochastic traffic behaviour, the four runs within the same $\omega$ use the same master random seed, with the corresponding stochastic processes paired and aligned as far as practicable, so that background variation in traffic and driving behaviour is minimised. These consistency requirements apply to pre-treatment conditions and to non-treatment factors only. Divergence in vehicle trajectories, message states and risk outcomes after the manipulated conditions take effect is part of the experimental response and is not required to remain matched.
+
+\subsection*{3. Common temporal reference across conditions}
+
+\noindent This section specifies how the common temporal reference is applied in each of the four conditions. The definition of the reference time, and the reason for establishing it in condition $(1,0)$, are given in the main text.
+
+Condition $(1,1)$ does not define a separate analysis time; its source-risk event must instead satisfy the pre-specified matching rules for event identity and establishment time relative to the event identified in $(1,0)$. For conditions $(0,0)$ and $(0,1)$, in which the source-risk treatment is absent, the reference time of the matched experimental unit is used solely for comparison and is not interpreted as indicating that a source-risk event occurred in those conditions.
+
+\subsection*{4. Stage II control configuration}
+
+\noindent This section gives the implementation details of the \textit{Stage II} control configuration: the generation rules shared by the development and evaluation sets, the local information available to controlled vehicles, the mapping from requested to executed control, the control-interface and acceleration bounds, and the handling of hard-constraint violations during development. The policy definition, the safety condition, the information-availability condition and the admissible policy set are given in the main text.
+
+\textbf{Generation of the development and evaluation sets.} Apart from experimental-unit identity and the corresponding stochastic realisations, both sets are generated according to the scenario-generation rules, traffic-condition ranges, communication conditions and evaluation protocol that are specified before formal \textit{Stage II} experiments. If separate experiments are subsequently introduced to assess extrapolation or failure boundaries, their role is distinguished from the development--evaluation split used here, which prevents information leakage between policy development and final evaluation.
+
+\textbf{Local control information.} In the longitudinal-control setting considered here, the local information $\mathcal I_{v,t}^{\mathsf{loc}}$ available to a controlled vehicle comprises its own longitudinal speed $u_{v,t}$ and actual longitudinal acceleration $a_{v,t}$ and, whenever a valid leader is present, the net longitudinal gap $g_t^{(v'\rightarrow v)}$ and the closing speed $\Delta u_t^{(v'\rightarrow v)}$.
+
+\textbf{Execution mapping.} The requested control is processed through the pre-specified safety handling and actuator mapping to produce the executed control $x_{v,t}^{\mathsf{act}}$, which then affects the subsequent vehicle motion through the vehicle dynamics, including actual acceleration, speed and inter-vehicle state. \textit{Stage II} therefore optimises how a vehicle converts its available information into a longitudinal control request, while preserving the distinction between local information, adopted remote information, requested control, executed control and the resulting physical vehicle response.
+
+\textbf{Control-interface and acceleration bounds.} The requested longitudinal control input must remain within the control-interface bounds
+\begin{equation}
+\underline{x}^{\mathsf{cmd}}
+\le
+x_{v,t}^{\mathsf{cmd}}
+\le
+\overline{x}^{\mathsf{cmd}},
+\label{eq:S_cmd_bound}
+\end{equation}
+where $\underline{x}^{\mathsf{cmd}}$ and $\overline{x}^{\mathsf{cmd}}$ are the lower and upper bounds on the longitudinal control request; these bounds prevent a policy from requesting control inputs outside the permitted range. After safety handling and actuator action, the actual longitudinal acceleration must satisfy
+\begin{equation}
+\underline{a}
+\le
+a_{v,t}
+\le
+\overline{a},
+\label{eq:S_acc_bound}
+\end{equation}
+where $\underline{a}$ and $\overline{a}$ are the allowable lower and upper bounds on the actual longitudinal acceleration, which constrain the range of physical longitudinal responses that the vehicle can produce.
+
+\textbf{Handling of violations during development.} Hard-constraint violations that occur during execution are handled separately in the development and final-evaluation sets according to the pre-specified feasibility rules. Violations observed in $\mathcal K^{\mathsf{dev}}$ may be used during policy development to eliminate or revise candidate strategies. Once the candidate policies have been finalised, any hard-constraint violation occurring in $\mathcal K^{\mathsf{eval}}$ is retained in full as part of the final feasibility outcome and cannot be used to modify the policies or to repeat the evaluation.
+
+\textbf{Admissible policy set.} Writing the restrictions above as a set, the policies that may be searched and evaluated in \textit{Stage II} are
+\begin{equation}
+\begin{aligned}
+\Pi^{\mathsf{adm}}
+=
+\Bigl\{
+\pi:\;&
+\pi\ \text{complies with the pre-specified}\\
+&
+\text{control-interface, information-availability,}\\
+&
+\text{constraint-handling, and fixed}\\
+&
+\text{vehicle-execution rules}
+\Bigr\}.
+\end{aligned}
+\label{eq:S_admissible_set}
+\end{equation}
+The execution mechanism is common to all policies, so membership of $\Pi^{\mathsf{adm}}$ is determined by the input a policy requests and by the information it is allowed to use, not by outcomes observed in $\mathcal K^{\mathsf{eval}}$.
+
+\subsection*{5. Stage II evaluation protocol}
+
+
+\noindent This section gives the \textit{Stage II} evaluation protocol: the efficiency measure and its directional convention, the admissible forms of the aggregation operator, and the matching and initialisation of the paired candidate and local-information reference runs.
+
+\textbf{Efficiency measure.} The quantity used to measure traffic efficiency, and its aggregation form, are determined before formal \textit{Stage II} experiments according to the control scenario, the target-region definition and the evaluation requirements, and are incorporated into the \textit{Stage II Protocol Lock}. Candidate measures include the vehicle operating speed within the target region, travel time, delay and other quantities that characterise traffic operational performance; none of these candidates is treated as the final efficiency definition before the \textit{Protocol Lock} is completed.
+
+\textbf{Directional convention.} To maintain a common minimisation convention in the multi-objective formulation, the final efficiency measure is transformed by a pre-specified rule so that lower values of $J_{\kappa}^{\mathsf{eff}}(\pi)$ indicate better traffic efficiency. If the selected raw measure is benefit-oriented, a pre-specified monotonic transformation reverses its direction; if it is already cost-oriented, it is incorporated directly under the corresponding rule.
+
+\textbf{Aggregation operator.} The specific form of $\mathcal A_{\mathcal K^{\mathsf{dev}}}$ depends on the structure of the \textit{Stage II} scenarios and on the composition of the experimental units, and is fixed before formal experiments. If all development units represent the same population and carry equal weight, the aggregation may reduce to an unweighted mean; if the design includes units representing different traffic states or scenario strata, a pre-specified stratified aggregation or scenario-weighting rule may be used.
+
+\textbf{Paired runs.} The candidate-policy run and its matched local-information reference run use the same message-generation rules, communication configuration, transmission and delivery mechanisms, with the corresponding stochastic processes paired, so that the remote-message communication process follows the same protocol in both runs. The two runs are initialised independently but from mutually matched system states: the road and regional definitions, initial traffic conditions, source-risk conditions, vehicle eligibility, background traffic, communication configuration, control-update frequency, evaluation window and corresponding stochastic processes are matched according to the pre-specified protocol. Once the policy-dependent control decisions begin to differ, divergence in vehicle trajectories, message states and risk outcomes arising from whether remote information enters the control decision is treated as part of the policy effect and is not required to remain matched.
+
+\textbf{Final-evaluation aggregation.} Scenario-level aggregation in the final evaluation follows the scenario strata, weight structure and aggregation principles frozen before any outcomes from $\mathcal K^{\mathsf{eval}}$ are examined. For $d\in\{\mathsf{risk},\mathsf{eff},\mathsf{comf}\}$, the overall final-evaluation result of candidate policy $\pi$ in dimension $d$ is
+\begin{equation}
+J^{d,\mathsf{eval}}(\pi)
+=
+\mathcal A_{\mathcal K^{\mathsf{eval}}}
+\left(
+\left\{
+J_{\kappa}^{d}(\pi):
+\kappa\in\mathcal K^{\mathsf{eval}}
+\right\}
+\right),
+\end{equation}
+and the three-objective final-evaluation vector is
+\begin{equation}
+\bm J^{\mathsf{eval}}(\pi)
+=
+\left(
+J^{\mathsf{risk,eval}}(\pi),
+J^{\mathsf{eff,eval}}(\pi),
+J^{\mathsf{comf,eval}}(\pi)
+\right).
+\end{equation}
+The operator $\mathcal A_{\mathcal K^{\mathsf{eval}}}$ follows the same pre-specified aggregation principles and the same scenario-weight structure used during development, and is applied only to evaluation units that have not participated in policy development; the two sets differ in their input units, not in their aggregation rules.
+
+% =========================================================
+% Supplementary Figures
+% =========================================================
+
+\section*{Supplementary Figures}
+
+% Supplementary figures may be added here in the following form:
+%
+% \begin{figure}[htbp]
+%     \centering
+%     \includegraphics[width=\textwidth]{figures/figS1.png}
+%     \caption{Caption.}
+%     \label{fig:S1}
+% \end{figure}
+
+% =========================================================
+% Supplementary Tables
+% =========================================================
+
+\section*{Supplementary Tables}
+
+\begin{table}[htbp]
+\centering
+\caption{
+Directly observable or controllable content, role in this study, and evidential limits of each real-world dataset and of the simulation platform.
+}
+\label{tab:data_sources_roles}
+
+\small
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.25}
+
+\begin{tabularx}{\textwidth}{
+    >{\raggedright\arraybackslash}p{1.9cm}
+    >{\raggedright\arraybackslash}p{2.4cm}
+    >{\raggedright\arraybackslash}X
+    >{\raggedright\arraybackslash}X
+    >{\raggedright\arraybackslash}X
+}
+\toprule
+
+\textbf{Source} &
+\textbf{Traffic setting} &
+\textbf{Directly observable or controllable content} &
+\textbf{Role in this study} &
+\textbf{Evidential limits and unsupported inferences} \\
+
+\midrule
+
+NGSIM
+\cite{ngsim2016dataset,coifman2017ngsim}
+&
+Motorway and urban vehicle trajectories
+&
+Vehicle position, speed and longitudinal leader--follower relations; longitudinal car-following risk measures can be constructed when the validity conditions are met.
+&
+Supports longitudinal car-following risk measurement and provides empirical reference for traffic states, risk indicators and source-risk event identification.
+&
+Contains no explicit communication or adoption process; cannot be used to identify message adoption, information-induced vehicle responses or the full information-mediated causal effect.
+\\
+
+\addlinespace
+
+pNEUMA
+\cite{barmpounakis2020pneuma,pneuma2024dataset}
+&
+Urban traffic trajectories
+&
+Vehicle position, speed, acceleration and vehicle type.
+&
+Provides urban vehicle kinematics and vehicle-type distributions, and constrains the realistic range of simulated states and parameters.
+&
+Not used here to infer leader--follower relations, nor to construct TTC, DRAC or information-mediated risk effects.
+\\
+
+\addlinespace
+
+SPMD
+\cite{spmd2014dataset}
+&
+Connected-vehicle operation records
+&
+Receiving-state and related communication observations that can be verified in this study.
+&
+Defines which aspects of communication are observable in real connected-vehicle data and which stages of the information pathway cannot be directly observed.
+&
+A single record is not equivalent to a complete message; not used to infer adoption, the full message lifecycle or causal effects of remote risk information.
+\\
+
+\addlinespace
+
+SUMO
+\cite{lopez2018sumo}
+&
+Controllable microscopic simulation
+&
+Vehicle states, road topology, source-risk treatment, information-channel state, control inputs and related experimental conditions can be controlled and recorded.
+&
+Constructs the counterfactual experiments and the physically isolated and physically connected settings required by \textit{Stage I}, and the information-aware control experiments of \textit{Stage II}.
+&
+Simulation provides controllable conditions for causal comparison but cannot by itself establish general validity in real traffic; its parameters and state ranges require cross-checking against real data.
+\\
+
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =========================================================
+% Supplementary References
+% =========================================================
+
+\clearpage
+
+\section*{Supplementary References}
+
+\begingroup
+\sloppy
+\raggedright
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+\endgroup
+
+\end{document}
