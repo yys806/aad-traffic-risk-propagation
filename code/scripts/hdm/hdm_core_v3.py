@@ -32,6 +32,7 @@ from hdm_core_v2 import (
 )
 from hdm_msg import count_episodes
 from mobil import MobilParams, decide_step_lane_changes
+from aad_fast import FAST as _FAST
 
 # ---------------- 多车道几何与冻结常量 ----------------
 N_LANES_DEFAULT = 3
@@ -839,6 +840,8 @@ def run(
                 last_lc_start=last_lc_start,
                 dry_run=mobil_dry_run,
                 period=period,
+                # perf：无过渡车时复用步初索引（AAD_FAST=0 退回每次重建）
+                base_index=(lane_index if _FAST else None),
             )
             if mobil_dry_run:
                 for dec in decs:

@@ -286,6 +286,26 @@ def decide_vehicle_lane_change(
     return best
 
 
+def _can_reuse_index(idx, planned_extra, x, lane, n_lanes, period) -> bool:
+    """步初索引可替代规划视图的充要检查（全部满足才复用）。"""
+    if any(planned_extra.values()):
+        return False                       # 有过渡车：规划视图含附加车，必须重建
+    if int(getattr(idx, "n_lanes", -1)) != int(n_lanes):
+        return False
+    _p = None if period is None else float(period)
+    if getattr(idx, "period", "missing") != _p:
+        return False
+    if not (idx.x is x or np.array_equal(idx.x, np.asarray(x, dtype=float))):
+        return False
+    if not np.array_equal(idx.lane, np.asarray(lane, dtype=int)):
+        return False
+    # 步初索引自身也不得带附加车（effective 必须就是 primary 本身）
+    for l_id in range(int(n_lanes)):
+        if idx.effective[l_id] is not idx.primary[l_id]:
+            return False
+    return True
+
+
 def decide_step_lane_changes(
     t: float,
     x: np.ndarray,
@@ -303,6 +323,7 @@ def decide_step_lane_changes(
     last_lc_start: Optional[np.ndarray] = None,
     dry_run: bool = False,
     period: Optional[float] = None,
+    base_index=None,
 ) -> List[MobilDecision]:
     """整步 MOBIL 决策调度。
 
@@ -320,7 +341,13 @@ def decide_step_lane_changes(
         if bool(lc_active[i]):
             planned_extra[int(lc_to[i])].append(i)
 
-    planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra, period=period)
+    # perf（AAD_FAST）：无换道过渡车时 planned_extra 全空，规划视图与步初索引
+    # （hdm_core_v3 步骤 1，同一 x/lane/period、effective 无附加车）完全等价，直接复用。
+    # 复用条件逐项校验，任一不满足即回退为原样重建。
+    if base_index is not None and _can_reuse_index(base_index, planned_extra, x, lane, n_lanes, period):
+        planned_index = base_index
+    else:
+        planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra, period=period)
 
     # 按纵向位置降序评估（下游优先）
     eval_order = sorted(range(N), key=lambda idx: (-float(x[idx]), idx))
