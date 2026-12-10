@@ -36,7 +36,12 @@ if HDM not in sys.path:
 BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0,
             lane_change=True, controller=True, msg_mode="lanechange",
             hook_kw={"tau_react": 1.0}, lc_skip_mobil=False,
-            lc_gap_min=25.0, lc_ttc_min=4.0)
+            lc_gap_min=25.0,
+            # 2026-12-10 冒烟修正：主批（0.7.2 起，含 0.9.5/0.9.7）实际用的是 ttc=8
+            # （`--ttc-min 8`，见 0.9.6 记录），原默认 4 会让漏写 --ttc-min 的批次静默偏离主批：
+            # 实测同种子 s240，ttc=4 → edi_far 143.029，ttc=8 → 192.180，差 25.6%。
+            # 默认改为 8，与主批口径一致；要别的值必须显式传 --ttc-min。
+            lc_ttc_min=8.0)
 
 ARMS = {
     "A1": dict(run_arm="11b"),
@@ -67,8 +72,10 @@ ARMS = {
     # ---- 控制器 v2（2026-12-07）：让消息内容真正进入决策 ----
     "V2A1": dict(run_arm="11b", hook_kw={"v2_control": True}),
     # B1_nobrake（2026-12-09，原名 B1，因与第 56 行既有 B1 臂重名而改名）：
-    # v2 但关掉 ETA≤2s 兜底减速。**注：经 0.6.8 审计，该兜底分支因 if/elif 优先级
-    # 永不执行（3272 条日志零 kind="fb"），故此臂与 V2A1 实质相同，暂不跑。**
+    # v2 但关掉 ETA≤2s 兜底减速。
+    # **2026-12-10 12:27 更正**：0.6.8 审计时该分支因 if/elif 优先级永不执行（零 kind="fb"），
+    # 但 0.6.9 已修复死代码，修复后 fb 实际触发 19 次（19/20 种子各 1 次，占换道 3%）。
+    # 故本臂与 V2A1 不再「实质相同」，需跑 20 种子验证（S8 / 0.9.5）。
     "B1_nobrake": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_no_brake": True}),
     "V2Af": dict(run_arm="11b", msg_x_offset=600.0, hook_kw={"v2_control": True}),
     "V2Af300": dict(run_arm="11b", msg_x_offset=300.0, hook_kw={"v2_control": True}),
@@ -96,6 +103,15 @@ ARMS = {
     "A1CB": dict(run_arm="10"),
     # Yoked 配对臂：保留时机、打乱人选（与 A1PN 互补）
     "V2AYoked": dict(run_arm="10"),
+    # ---- S9 / 0.9.8 控制器参数敏感性（2026-12-10）----
+    # 六个档位：w_tail ±30%、t_adv 10/30、tau_react 0.5/2.0
+    # 命名规则：V2 + 参数名 + 取值（小数点去掉），一眼能看出改的是哪个参数
+    "V2Wtail223": dict(run_arm="11b", hook_kw={"v2_control": True, "w_tail": -2.23}),
+    "V2Wtail413": dict(run_arm="11b", hook_kw={"v2_control": True, "w_tail": -4.13}),
+    "V2Tadv10": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv": 10.0}),
+    "V2Tadv30": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv": 30.0}),
+    "V2Tau05": dict(run_arm="11b", hook_kw={"v2_control": True, "tau_react": 0.5}),
+    "V2Tau20": dict(run_arm="11b", hook_kw={"v2_control": True, "tau_react": 2.0}),
 }
 
 
@@ -123,6 +139,9 @@ def _patch_controller():
 def _job(args):
     arm_name, seed, out_dir = args
     # S4 边界扫描：旁道间距与时延由环境变量传入（子进程继承）
+    # 2026-12-10：加 AAD_HW（源道间距），此前只能改 BASE 常量
+    _hw = float(os.environ.get("AAD_HW", BASE["hw"]))
+    BASE["hw"] = _hw
     _hws = float(os.environ.get("AAD_HW_SIDE", BASE["hw_side"]))
     _tau = float(os.environ.get("AAD_TAU_COMM", 0.0))
     _ttc = float(os.environ.get("AAD_TTC_MIN", BASE["lc_ttc_min"]))
@@ -231,6 +250,11 @@ def _job(args):
                    contact=out.get("contact_frames"),
                    min_gap=out.get("min_gap"),
                    adoption=res.get("adoption_summary"),
+                   # 2026-12-10：记录配置，否则结果无法自证是哪个场景跑的
+                   cfg=dict(hw=float(BASE["hw"]), hw_side=float(BASE["hw_side"]),
+                            warm=float(BASE["warm"]), obs=float(BASE["obs"]),
+                            lc_ttc_min=float(BASE["lc_ttc_min"]),
+                            n_veh=int(np.asarray(res["hist_x"]).shape[1])),
                    secs=round(time.time() - t0, 1))
     except Exception as exc:  # noqa: BLE001
         row = dict(arm=arm_name, seed=seed, error=f"{type(exc).__name__}: {exc}",
@@ -257,11 +281,17 @@ def main():
     ap.add_argument("--arms", default="A1,A0,Aw,Ap,B1,B0")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--hw", type=float, default=None,
+                    help="源车道车头间距（m），默认 45。**必须显式声明，否则 --hw 会被 argparse "
+                         "前缀缩写静默当成 --hw-side，跑错配置且不报错**")
     ap.add_argument("--hw-side", type=float, default=None, help="旁车道车头间距（m），默认 80")
     ap.add_argument("--tau-comm", type=float, default=None, help="消息通信时延（s），默认 0")
-    ap.add_argument("--ttc-min", type=float, default=None, help="换道最小 TTC（s），默认 4")
+    ap.add_argument("--ttc-min", type=float, default=None, help="换道最小 TTC（s），默认 4（只改内核门，MOBIL 门固定 4）")
     ap.add_argument("--warm", type=float, default=None, help="预热时长（s），默认 20")
     args = ap.parse_args()
+    # 2026-12-10：allow_abbrev 默认 True 会让 --hw 静默匹配 --hw-side，必须显式检查
+    if args.hw is not None:
+        os.environ["AAD_HW"] = str(args.hw)
     if args.hw_side is not None:
         os.environ["AAD_HW_SIDE"] = str(args.hw_side)
     if args.tau_comm is not None:
