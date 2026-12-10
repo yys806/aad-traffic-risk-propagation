@@ -50,6 +50,17 @@ def leader1_nonlc(lane_index):
 def _in_own_lane_effective(lane_index, ids):
     """校验 ids 中每辆车都在其 lane 所在车道的 effective 列表里（leader1_nonlc 的前提）。"""
     lane = lane_index.lane
+    # 步骤 G：索引由 lane_index_build_fast 建成时，用其成员矩阵（与 pos_effective 同为构造时快照、
+    # 内容一致）整列判定；车道号越界（原实现会按 Python 负下标/越界语义处理）时走下面原循环。
+    member = getattr(lane_index, "_fast_eff_member", None)
+    if member is not None:
+        ids_a = np.asarray(ids, dtype=np.int64)
+        if len(ids_a) == 0:
+            return True
+        li = lane[ids_a]
+        if int(li.min()) >= 0 and int(li.max()) < member.shape[0] and int(ids_a.max()) < member.shape[1] \
+                and int(ids_a.min()) >= 0:
+            return bool(member[li, ids_a].all())
     for i in ids:
         if int(i) not in lane_index.pos_effective[int(lane[i])]:
             return False
