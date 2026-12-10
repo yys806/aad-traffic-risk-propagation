@@ -391,6 +391,10 @@ class ControllerHook:
                         )
                         self.adoption_log.append(_entry)
                         self.adoption_map[int(vid)] = _entry
+                        # 2026-12-10：把 reject_code 存到 self，供 v2 登记分支判定。
+                        # 原实现只记录不判定，若某车被 lifecycle 拒绝却仍登记 v2_msg，
+                        # 会出现「拒绝后仍触发换道」的静默污染。
+                        self._last_reject_code = getattr(_rec, "reject_code", None)
                     self.per_vehicle_rx.add(int(vid))
                     # r26：收到消息即获得一次换道许可（内核负责间隙检查与只换一次）
                     # AAD 1.3.0：许可不立即生效，等 τ_react 后（司机看提示→决定换道）
@@ -403,7 +407,10 @@ class ControllerHook:
                             and str(getattr(message, "kind", "RISK")) != "PLACEBO"):
                         self.lc_out.setdefault(int(vid), float(t) + self.tau_react)
                     # v2：登记消息载荷，换道时机由 ETA 判断（不是收到就换）
-                    if self.v2_control and str(getattr(message, "kind", "RISK")) != "PLACEBO":
+                    # 2026-12-10：加 reject_code 门，被 lifecycle 拒绝的车不登记
+                    if (self.v2_control
+                            and str(getattr(message, "kind", "RISK")) != "PLACEBO"
+                            and getattr(self, "_last_reject_code", None) is None):
                         self.v2_msg[int(vid)] = dict(
                             t_recv=float(t), t_evt=float(message.t_evt),
                             x_src=float(message.x_src), v_src=float(message.v_src),
