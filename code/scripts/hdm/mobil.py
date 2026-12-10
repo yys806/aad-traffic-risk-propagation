@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from hdm_core_v2 import P
+from aad_fast import FAST as _FAST
 
 
 @dataclass(frozen=True)
@@ -324,6 +325,7 @@ def decide_step_lane_changes(
     dry_run: bool = False,
     period: Optional[float] = None,
     base_index=None,
+    _no_fast: bool = False,
 ) -> List[MobilDecision]:
     """整步 MOBIL 决策调度。
 
@@ -332,6 +334,15 @@ def decide_step_lane_changes(
       并局部更新索引，防止两车在同一帧切入同一目标空当。
     - dry_run=True（实施顺序第 2 步）：只记录“想换但未执行”的决策，不更新占位。
     """
+    if _FAST and not _no_fast:
+        # perf（AAD_FAST）：逐位等价的整步加速版本，见 hdm_fast.decide_step_lane_changes_fast
+        # （评估只读 primary 视图、先数组精确预筛净距门、获批后按原顺序做占位校验并即时更新）
+        import hdm_fast as _hf
+        return _hf.decide_step_lane_changes_fast(
+            t, x, v, lane, n_lanes, lc_active, lc_to, cooldown_until, build_index_fn, params,
+            fixed_vehicles=fixed_vehicles, v0_arr=v0_arr, last_from_lane=last_from_lane,
+            last_lc_start=last_lc_start, dry_run=dry_run, period=period, base_index=base_index,
+            _orig=_decide_step_orig)
     N = len(x)
     fixed_set = set(fixed_vehicles) if fixed_vehicles else set()
 
@@ -408,3 +419,8 @@ def decide_step_lane_changes(
                 planned_extra[dec.to_lane].append(veh_id)
                 planned_index = build_index_fn(x, lane, n_lanes=n_lanes, effective_extra=planned_extra, period=period)
     return decisions
+
+
+def _decide_step_orig(**kw):
+    """原逐车实现（AAD_FAST 回退用）。"""
+    return decide_step_lane_changes(_no_fast=True, **kw)
