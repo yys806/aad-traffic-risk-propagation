@@ -74,13 +74,20 @@ class LaneIndex:
     effective[L] : primary[L] 加上正在向 L 换道且侵入 >= 0.5 m 的车辆（按 x 降序）
     """
 
-    def __init__(self, x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None):
+    def __init__(self, x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None,
+                 _no_fast=False):
         self.x = np.asarray(x, dtype=float)
         self.lane = np.asarray(lane, dtype=int)
         self.n_lanes = int(n_lanes)
         # period=None 时行为与旧版逐位相同；给定时按「模位置 x % period」排序，
         # 车辆位置本身仍保持单调递增（不取模），以免历史插值跨圈断裂。
         self.period = None if period is None else float(period)
+        # perf（AAD_FAST）：数组化构造（排序键与 (sort_key, idx) 完全等价），
+        # 见 hdm_fast.lane_index_build_fast；前提不满足时返回 False，走下面原实现。
+        if _FAST and not _no_fast:
+            import hdm_fast as _hf
+            if _hf.lane_index_build_fast(self, effective_extra):
+                return
         self.primary = [[] for _ in range(self.n_lanes)]
         self.effective = [[] for _ in range(self.n_lanes)]
         self.pos_primary = [{} for _ in range(self.n_lanes)]
@@ -230,9 +237,11 @@ class LaneIndex:
         return None
 
 
-def build_lane_index(x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None):
+def build_lane_index(x, lane, n_lanes=N_LANES_DEFAULT, effective_extra=None, period=None,
+                     _no_fast=False):
     """每帧重建车道索引的便捷入口。"""
-    return LaneIndex(x, lane, n_lanes=n_lanes, effective_extra=effective_extra, period=period)
+    return LaneIndex(x, lane, n_lanes=n_lanes, effective_extra=effective_extra, period=period,
+                     _no_fast=_no_fast)
 
 
 def _collect_intrusion_extras(y, lc_active, lc_from, lc_to, n_lanes, lane_width, veh_width):

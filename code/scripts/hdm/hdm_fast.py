@@ -56,6 +56,71 @@ def _in_own_lane_effective(lane_index, ids):
     return True
 
 
+# ---------------- 步骤 E：LaneIndex 数组化构造 ----------------
+def lane_index_build_fast(li, effective_extra):
+    """LaneIndex.__init__ 的数组化版本（逐位等价），成功返回 True；前提不满足返回 False（调用方走原实现）。
+
+    等价性依据：
+    - 排序键：原实现 _sort_key 对每车做 Python float 的 `x % period`（>= period 归 0.0）后取负；
+      这里用 np.remainder 整列计算。实测 np.remainder 与 Python float / numpy 标量取模逐位相同
+      （CPython float_rem 与 npy_divmod 同为 fmod 加同号修正、零值 copysign）。
+    - 排序：原实现按 (sort_key, idx) 升序；idx 全不相同，故是全序、结果唯一。这里对按车号升序的
+      候选做 kind="stable" 的 argsort（同键保持车号升序），与之相同；-0.0 与 0.0 两边都视为相等。
+    - 键含 NaN/inf、车道号越界、附加车号越界时，Python 与 numpy 的语义可能不同，一律回退原实现。
+    - effective 的「有 extras 才新建列表，否则与 primary 是同一对象」的别名关系照原样保留。
+    """
+    x, lane, n_lanes, per = li.x, li.lane, li.n_lanes, li.period
+    N = len(x)
+    if x.ndim != 1 or lane.ndim != 1 or len(lane) != N:
+        return False
+    if N and (int(lane.min()) < 0 or int(lane.max()) >= n_lanes):
+        return False
+    if per is None:
+        key = -x
+    else:
+        xm = np.remainder(x, per)
+        xm[xm >= per] = 0.0
+        key = -xm
+    if not np.all(np.isfinite(key)):
+        return False
+
+    primary, effective = [], []
+    pos_p, pos_e, neg_p, neg_e = [], [], [], []
+    member = np.zeros((n_lanes, N), dtype=bool)
+    for l_id in range(n_lanes):
+        ids = np.flatnonzero(lane == l_id)
+        o = ids[np.argsort(key[ids], kind="stable")]
+        lst = o.tolist()
+        primary.append(lst)
+        pos_p.append(dict(zip(lst, range(len(lst)))))
+        neg_p.append(key[o].tolist())
+
+        extras = effective_extra.get(l_id, ()) if effective_extra else ()
+        if extras:
+            ex = [int(q) for q in extras]
+            for q in ex:
+                if q < 0 or q >= N:
+                    return False
+            u = np.union1d(ids, np.asarray(ex, dtype=ids.dtype))
+            oe = u[np.argsort(key[u], kind="stable")]
+            elst = oe.tolist()
+            effective.append(elst)
+            pos_e.append(dict(zip(elst, range(len(elst)))))
+            neg_e.append(key[oe].tolist())
+            member[l_id, oe] = True
+        else:
+            effective.append(lst)
+            pos_e.append(pos_p[l_id])
+            neg_e.append(neg_p[l_id])
+            member[l_id, o] = True
+
+    li.primary, li.effective = primary, effective
+    li.pos_primary, li.pos_effective = pos_p, pos_e
+    li._neg_x_primary, li._neg_x_effective = neg_p, neg_e
+    li._fast_eff_member = member      # member[L, i]：i 在 effective[L] 中（构造时快照，与 pos_effective 同步）
+    return True
+
+
 def car_accels_multilane_fast(
     k, hist_x, hist_v, hist_a, N, n_a, Tp, dt, noise, ws, wv, rng, e, sq, bmax_arr,
     lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), v0_arr=None,
