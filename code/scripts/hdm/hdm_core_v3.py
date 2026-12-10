@@ -385,6 +385,8 @@ def count_2d_contacts(x, y, veh_len=P.L, veh_width=1.8, period=None):
         return 0
     xv = np.asarray(x, dtype=float)
     yv = np.asarray(y, dtype=float)
+    if _FAST and np.all(np.isfinite(xv)) and np.all(np.isfinite(yv)):
+        return _count_2d_contacts_fast(xv, yv, veh_len, veh_width, period)
     if period is None:
         order = np.argsort(xv)
         xs, ys = xv[order], yv[order]
@@ -411,6 +413,47 @@ def count_2d_contacts(x, y, veh_len=P.L, veh_width=1.8, period=None):
             if abs(ys2[j] - ys2[i]) < veh_width:
                 cnt += 1
     return cnt
+
+
+def _count_2d_contacts_fast(xv, yv, veh_len, veh_width, period):
+    """count_2d_contacts 的向量化版本（AAD_FAST），与原双循环逐位等价。
+
+    原循环对每个 i 数 j = i+1, i+2, ... 直到 xs[j]-xs[i] > veh_len 为止。xs 升序时
+    浮点差 xs[j]-xs[i] 对 j 单调不减，所以被数的 j 恰是满足 xs[j]-xs[i] <= veh_len 的
+    连续前缀。这里先用 searchsorted 取一个必然覆盖该前缀的宽窗口（多 1 m 余量），
+    再在窗口内用与原循环完全相同的浮点表达式 xs[j]-xs[i] 与 |ys[j]-ys[i]| 精确判定。
+    排序调用（np.argsort 默认参数）与原实现相同。调用方保证 x、y 全部有限。
+    """
+    n = len(xv)
+    if period is None:
+        order = np.argsort(xv)
+        xs, ys = xv[order], yv[order]
+        m = n                      # 原循环 j < n
+    else:
+        xm = xv % period
+        order = np.argsort(xm)
+        xs1, ys1 = xm[order], yv[order]
+        xs = np.concatenate([xs1, xs1 + period])
+        ys = np.concatenate([ys1, ys1])
+        m = 2 * n                  # 原循环 j < 2n
+    i_idx = np.arange(n if period is not None else n - 1)
+    hi = np.searchsorted(xs, xs[i_idx] + (float(veh_len) + 1.0), side="right")
+    hi = np.minimum(np.maximum(hi, i_idx + 1), m)
+    cnt_w = hi - (i_idx + 1)
+    tot = int(cnt_w.sum())
+    if tot == 0:
+        return 0
+    ii = np.repeat(i_idx, cnt_w)
+    starts = np.cumsum(cnt_w) - cnt_w
+    jj = np.arange(tot) - np.repeat(starts, cnt_w) + ii + 1
+    dx = xs[jj] - xs[ii]
+    ok = (dx <= veh_len) & (np.abs(ys[jj] - ys[ii]) < veh_width)
+    # 窗口末端必须已超出 veh_len（证明窗口覆盖了原循环的全部 j），否则说明余量不够
+    last_ok = hi < m
+    if np.any(last_ok):
+        il = i_idx[last_ok]
+        assert np.all(xs[hi[last_ok]] - xs[il] > veh_len), "contacts fast window too narrow"
+    return int(np.count_nonzero(ok))
 
 
 def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
