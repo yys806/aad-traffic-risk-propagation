@@ -39,8 +39,9 @@ def leader1_nonlc(lane_index):
         prev = np.roll(arr, 1)
         if lane_index.period is None:
             prev[0] = -1
-        ldr[arr] = prev
-    # 换道车可能同时出现在两条车道的 effective 列表里，上面的写入对它们无意义；
+        own = lane_index.lane[arr] == l_id
+        ldr[arr[own]] = prev[own]
+    # 只写本车道 == l_id 的车（换道车可能同时出现在两条车道的 effective 列表里）；
     # 调用方只对非换道车使用本数组，并会再次校验「本车确在本车道列表中」。
     lane_index._fast_leader1 = ldr
     return ldr

@@ -468,7 +468,8 @@ def _count_2d_contacts_fast(xv, yv, veh_len, veh_width, period):
     return int(np.count_nonzero(ok))
 
 
-def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
+def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None,
+                                 _no_fast=False):
     """计算单帧各车 DRAC、TTC、最小净距及主导前车 ID。
 
     严格遵循 M4：
@@ -477,6 +478,12 @@ def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None,
     - 目标车道后车：通过 lane_index.effective 在车身侵入 >= 0.5 m 时自动切换前车为换道车。
     - 原车道后车：换道车离开后自动切回原前车。
     """
+    if _FAST and not _no_fast:
+        # perf（AAD_FAST）：逐位等价向量化版本，见 hdm_fast.compute_frame_risk_multilane_fast
+        import hdm_fast as _hf
+        return _hf.compute_frame_risk_multilane_fast(
+            x, v, lane_index, lc_active=lc_active, lc_from=lc_from, lc_to=lc_to,
+            fixed_vehicles=fixed_vehicles, period=period, _orig=_frame_risk_orig)
     N = len(x)
     drac = np.zeros(N)
     ttc = np.full(N, np.inf)
@@ -526,6 +533,11 @@ def compute_frame_risk_multilane(x, v, lane_index, lc_active=None, lc_from=None,
     return drac, ttc, gap_arr, leader_ids
 
 
+def _frame_risk_orig(*args, **kw):
+    """原逐车实现（AAD_FAST 回退用）。"""
+    return compute_frame_risk_multilane(*args, _no_fast=True, **kw)
+
+
 # ---------------- 多车道观测期指标 ----------------
 class MetricsMultiLane:
     """多车道观测期统计（单车道关闭换道时与 hdm_core_v2.Metrics 逐位一致）。"""
@@ -541,9 +553,19 @@ class MetricsMultiLane:
         self.first_arrival = np.full(N, np.nan)
         self.contact_frames = 0
 
-    def update(self, k, x, v, steps_warm, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None):
+    def update(self, k, x, v, steps_warm, lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), period=None,
+               _no_fast=False):
         if k < steps_warm:
             return
+        if _FAST and not _no_fast:
+            # perf（AAD_FAST）：逐位等价向量化版本，见 hdm_fast.metrics_update_fast
+            import hdm_fast as _hf
+
+            def _orig(*a, **kw):
+                return self.update(*a, _no_fast=True, **kw)
+            return _hf.metrics_update_fast(
+                self, k, x, v, steps_warm, lane_index, lc_active=lc_active, lc_from=lc_from,
+                lc_to=lc_to, fixed_vehicles=fixed_vehicles, period=period, _orig=_orig)
         fixed_set = set(fixed_vehicles) if fixed_vehicles else set()
         for i in range(self.N):
             if i in fixed_set:
