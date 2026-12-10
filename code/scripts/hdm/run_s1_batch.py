@@ -130,9 +130,12 @@ def _patch_controller():
             super().__init__(**kw)
 
     C.ControllerConfig = _P
-    C.ControllerV7.apply_safety = lambda self, vid, control, lead=None: C.SafetyResult(
+    _passthrough = lambda self, vid, control, lead=None: C.SafetyResult(  # noqa: E731
         u_safe=float(control.u_cmd), status="OK", avoidable=True,
         min_predicted_gap=float("nan"), reason=None)
+    # perf：声明本直通实现不读 lead，ControllerHook 据此跳过 _stricter_lead（逐位等价）
+    _passthrough._aad_ignores_lead = True
+    C.ControllerV7.apply_safety = _passthrough
     return MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
 
 

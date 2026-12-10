@@ -32,6 +32,7 @@ if HERE not in sys.path:
 
 import hdm_core_v3 as V3
 import controller_v7 as C
+from aad_fast import FAST as _FAST
 
 
 # --------------------------------------------------------------------------
@@ -580,15 +581,21 @@ class ControllerHook:
                                            round(v_i, 2), round(a_need, 3)))
 
         # ---- 第三步：逐车请求-安全-执行 ----
+        _skip_lead = _FAST and _safety_ignores_lead(self.ctl)
         for vid in range(self.n_veh):
             if vid in self.fixed_vehicles:
                 a_exec[vid] = float(a_hdm[vid])     # 固定车 a_hdm 恒为 0
                 continue
 
             lead = None
-            lead_id = self._stricter_lead(vid, lane_index, lc_active, lc_from, lc_to)
-            if lead_id is not None:
-                lead = self._state(lead_id)
+            # perf（AAD_FAST）：安全层为直通（apply_safety 不读 lead，见 run_s1_batch
+            # ._patch_controller 的 _aad_ignores_lead 标记）时，lead 对结果没有任何影响：
+            # _stricter_lead 只读 lane_index 与已登记的 VehicleState（第一步已全部登记，
+            # 无副作用），周期分支对 lead.x_v 的改写也会原样恢复。故跳过计算，逐位等价。
+            if not _skip_lead:
+                lead_id = self._stricter_lead(vid, lane_index, lc_active, lc_from, lc_to)
+                if lead_id is not None:
+                    lead = self._state(lead_id)
 
             control = self.ctl.request_control(vid, t)
             if self.msg_mode == "chase" and control.active and vid not in self._fresh:
@@ -700,6 +707,14 @@ class ControllerHook:
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             eta=float(_eta), kind="lc"))
         return a_exec
+
+
+def _safety_ignores_lead(ctl) -> bool:
+    """apply_safety 是否明确声明不读 lead（实例与类两级都查，实例覆盖优先）。"""
+    fn = ctl.__dict__.get("apply_safety")
+    if fn is None:
+        fn = getattr(type(ctl), "apply_safety", None)
+    return bool(getattr(fn, "_aad_ignores_lead", False))
 
 
 # 协议锁 v1.5 §3.2（2026-11-29）：消息载荷的语义 = 事件稳态排队速度，
