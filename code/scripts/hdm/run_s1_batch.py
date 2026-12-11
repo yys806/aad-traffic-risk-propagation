@@ -103,6 +103,9 @@ ARMS = {
     "A1CB": dict(run_arm="10"),
     # Yoked 配对臂：保留时机、打乱人选（与 A1PN 互补）
     "V2AYoked": dict(run_arm="10"),
+    # 落点匹配臂（2026-12-11，任务 1.1.2）：换道**条数与位置都匹配**真消息，
+    # 只把「谁换」换成随机车 → 分离「落点决定风险」与「身份/信息决定风险」
+    "V2AYokedPos": dict(run_arm="10"),
     # ---- S9 / 0.9.8 控制器参数敏感性（2026-12-10）----
     # 六个档位：w_tail ±30%、t_adv 10/30、tau_react 0.5/2.0
     # 命名规则：V2 + 参数名 + 取值（小数点去掉），一眼能看出改的是哪个参数
@@ -222,6 +225,57 @@ def _job(args):
             if len(chosen) < len(times):
                 raise RuntimeError(f"候选池不足：需要 {len(times)}，只有 {len(chosen)}")
             spec["lc_plan"] = dict(zip(chosen, times))
+        # 落点匹配臂（V2AYokedPos，任务 1.1.2）：真消息那几次换道发生在**哪个位置**，
+        # 就让一个随机车在同一时刻、同一位置换道。条数与落点都匹配，只有身份不同。
+        # 判定：若效应仍在（≈1.7），说明「落点」决定风险；若掉到 ≈1，说明「身份」才是关键。
+        if arm_name == "V2AYokedPos":
+            import numpy as _np2
+            ev_path = os.path.join(out_dir, f"V2A1_{seed}_events.json")
+            v2_path = os.path.join(out_dir, f"V2A1_{seed}.npz")
+            a0_path = os.path.join(out_dir, f"A0_{seed}.npz")
+            if not (os.path.exists(ev_path) and os.path.exists(v2_path) and os.path.exists(a0_path)):
+                raise RuntimeError("V2AYokedPos 需要同种子的 V2A1 events/npz 与 A0 npz")
+            with open(ev_path, encoding="utf-8") as ef:
+                evs = json.load(ef)
+            msg_evs = [e for e in evs if "msg_t_recv" in e]
+            zv = _np2.load(v2_path)
+            za = _np2.load(a0_path)
+            x_v2, x_a0 = zv["x"], za["x"]
+            lane_a0 = za["lane"]
+            orig = {int(e["veh_id"]) for e in msg_evs}
+            n_veh = x_a0.shape[1]
+            import random as _rnd3
+            _r3 = _rnd3.Random(seed + 31337)
+            used, plan = set(), {}
+            tol = 15.0          # 位置匹配容差（m）
+            k_extra = int(os.environ.get("AAD_YOKED_EXTRA", "0"))   # 每个时刻追加候选数（剂量匹配用）
+            for e in msg_evs:
+                vid, t0 = int(e["veh_id"]), float(e["t_start"])
+                f = min(int(round(t0 / 0.05)), x_v2.shape[0] - 1)
+                x_target = float(x_v2[f, vid])
+                lane_t = int(zv["lane"][f, vid])
+                cand = [int(v) for v in range(1, n_veh)
+                        if v not in orig and v not in used
+                        and int(lane_a0[f, v]) == 0          # 只从源道（lane 0）出车
+                        and abs(float(x_a0[f, v]) - x_target) <= tol]
+                if not cand:
+                    cand = [int(v) for v in range(1, n_veh)
+                            if v not in orig and v not in used and int(lane_a0[f, v]) == 0]
+                if not cand:
+                    continue
+                pick = _r3.choice(cand)
+                used.add(pick)
+                plan[pick] = t0
+                # 剂量匹配：同一时刻再追加 k 个候选，把执行条数补到 V2A1 的水平
+                for _ in range(k_extra):
+                    rest = [v for v in cand if v not in used]
+                    if not rest:
+                        break
+                    extra = _r3.choice(rest)
+                    used.add(extra)
+                    plan[extra] = t0
+            spec["lc_plan"] = plan
+            print(f"  [YokedPos] seed {seed}: 匹配 {len(plan)}/{len(msg_evs)} 次换道位置")
         # 换道回放臂（Ar）：读同种子 A1 的换道事件，只回放「来自消息」的那几次
         if arm_name == "Ar":
             ev_path = os.path.join(out_dir, f"A1_{seed}_events.json")
