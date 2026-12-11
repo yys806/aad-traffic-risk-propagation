@@ -95,6 +95,8 @@ class ControllerHook:
                  v2_no_brake=False,
                  t_adv=20.0,
                  t_adv_sigma=0.0,
+                 penetration=1.0,
+                 pen_seed=0,
                  w_tail=-3.18,
                  oracle_tail=False,
                  tau_comm=0.0,
@@ -149,6 +151,18 @@ class ControllerHook:
                 _s2 = np.log1p((_s / _m) ** 2)          # 对数方差
                 _mu = np.log(_m) - 0.5 * _s2            # 保证 E[X]=m
                 self.t_adv_vec = np.exp(_mu + np.sqrt(_s2) * _z)
+        # 2026-12-11 任务 1.0.2（S11 渗透率）：装车集合。p=1 时 equipped=None（走原路径）。
+        # 固定人数随机排列：SeedSequence 带盐，按 (盐, 种子) 生成 709 辆车的排列，
+        # 取前 k=round(p*N) 辆为装车车 → 三档天然嵌套、每种子人数精确。
+        # 未装车车在消息处理入口直接 continue，不做任何状态变更（不写 lc_out、不记 rx）。
+        self.penetration = float(penetration)
+        self.equipped = None
+        if self.penetration < 1.0:
+            _pen_rng = np.random.default_rng(
+                np.random.SeedSequence([20261211, int(pen_seed)]))
+            _perm = _pen_rng.permutation(int(n_veh))
+            _k = int(round(self.penetration * int(n_veh)))
+            self.equipped = set(int(v) for v in _perm[:_k])
         self.w_tail = float(w_tail)      # 队尾传播速度（m/s，负=向上游）
         # Oracle 臂：直接用仿真器里的真实队尾（速度<5 的最上游位置），作为信息完美的上界
         self.oracle_tail = bool(oracle_tail)
@@ -418,6 +432,9 @@ class ControllerHook:
                         _hi = self.r_msg if self.msg_hi is None else self.msg_hi
                         if not (self.msg_lo < d_up <= _hi):
                             continue
+                    # S11 渗透率：未装车车辆看不到消息，直接跳过（任何状态都不改）
+                    if self.equipped is not None and int(vid) not in self.equipped:
+                        continue
                     self._state(vid)
                     f_eff = None
                     if self.msg_mode == "gradient":

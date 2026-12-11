@@ -170,6 +170,11 @@ def _job(args):
             _sig = float(os.environ.get("AAD_TADV_SIGMA", "0") or 0)
             if _sig > 0:
                 hk["t_adv_sigma"] = _sig
+            # 2026-12-11 任务 1.0.2：装车率（0<pen<1 时按 (盐,种子) 抽嵌套装车集合）
+            _pen = float(os.environ.get("AAD_PEN", "1") or 1)
+            if _pen < 1.0:
+                hk["penetration"] = _pen
+                hk["pen_seed"] = int(seed)
             spec["hook_kw"] = hk
         # 随机靶向臂：每个种子独立随机流（可复现）
         if spec.get("random_target"):
@@ -300,6 +305,8 @@ def main():
     ap.add_argument("--warm", type=float, default=None, help="预热时长（s），默认 20")
     ap.add_argument("--tadv-sigma", type=float, default=None,
                     help="每车 ETA 阈值异质性标准差（s），默认 0=全体同一阈值（S10）")
+    ap.add_argument("--penetration", type=float, default=None,
+                    help="装车率 0-1，默认 1=全部装车（S11 渗透率）")
     args = ap.parse_args()
     # 2026-12-10：allow_abbrev 默认 True 会让 --hw 静默匹配 --hw-side，必须显式检查
     if args.hw is not None:
@@ -314,6 +321,8 @@ def main():
         os.environ["AAD_WARM"] = str(args.warm)
     if args.tadv_sigma is not None:
         os.environ["AAD_TADV_SIGMA"] = str(args.tadv_sigma)
+    if args.penetration is not None:
+        os.environ["AAD_PEN"] = str(args.penetration)
 
     seeds = _parse_seeds(args.seeds)
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
