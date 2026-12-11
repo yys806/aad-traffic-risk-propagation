@@ -110,13 +110,16 @@ def main():
     ap.add_argument("--dir", required=True)
     ap.add_argument("--seeds", default="240-259")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--base-dir", default=None,
+                    help="A0 基线所在目录；缺省与 --dir 相同（对照臂不受处理影响时可复用）")
     a = ap.parse_args()
     lo, hi = a.seeds.split("-")
     seeds = list(range(int(lo), int(hi) + 1))
     agg = {"A0": None, "V2A1": None}
     for s in seeds:
         for arm in ("A0", "V2A1"):
-            p = os.path.join(a.dir, f"{arm}_{s}.npz")
+            src = a.dir if (arm != "A0" or a.base_dir is None) else a.base_dir
+            p = os.path.join(src, f"{arm}_{s}.npz")
             if not os.path.exists(p):
                 continue
             o = lane0_stats(p)
