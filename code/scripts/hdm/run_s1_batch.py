@@ -118,6 +118,16 @@ ARMS = {
     # 消息的唯一执行通道就是换道许可。**不要再用它下任何结论**，见 record/1.2.7。
     # 注：依赖 run_070a_v7_smoke:801 补上的 no_lc_permit 守卫（原 v2 路径漏了它）。
     "V2ABrakeOnly": dict(run_arm="11b", hook_kw={"v2_control": True, "no_lc_permit": True}),
+    # 换道回放（Y2 / Pd2，2026-12-11）：把 V2A1 的换道清单按 (车号, 时刻) 原样回放，**不发消息**，
+    # 用来检验「整组换道本身是否足以复现现象」。ReplayAll 回放全部 111 条；ReplayMsg 只回放带
+    # msg_t_recv 的 45 条。
+    # 🔴 **已实测执行率 0.000（2026-12-11 23:30，种子 240：计划 89/32 条、执行 0 条）**。
+    # 根因：lc_plan 最终进 lc_out=lc_trigger，而它**只在消息处理路径里被消费**（"消息层写入、
+    # 内核读取"）——不发消息就没有许可可读。且按 1.2.7 的结论，消息的唯一动作就是授许可，
+    # 所以"等价回放 ≡ V2A1"，做出来也没有信息量。**两臂保留仅作失败证据，不得用于任何结论。**
+    # 见 record/error/回放臂执行率零-lc_out只在收到消息时触发.md
+    "V2AReplayAll": dict(run_arm="10"),
+    "V2AReplayMsg": dict(run_arm="10"),
     # ---- S9 / 0.9.8 控制器参数敏感性（2026-12-10）----
     # 六个档位：w_tail ±30%、t_adv 10/30、tau_react 0.5/2.0
     # 命名规则：V2 + 参数名 + 取值（小数点去掉），一眼能看出改的是哪个参数
@@ -303,6 +313,29 @@ def _job(args):
                     plan[extra] = t0
             spec["lc_plan"] = plan
             print(f"  [YokedPos] seed {seed}: 匹配 {len(plan)}/{len(msg_evs)} 次换道位置")
+        # 换道回放（Y2 / Pd2）：按 V2A1 的换道清单原样强制换道，不发消息。
+        # 同一辆车若有多条事件，保留最早时刻并计冲突；越界/不在源道的判定交给仿真器（它会报）。
+        if arm_name in ("V2AReplayAll", "V2AReplayMsg"):
+            ev_path = os.path.join(out_dir, f"V2A1_{seed}_events.json")
+            if not os.path.exists(ev_path):
+                raise RuntimeError(f"{arm_name} 需要同种子 V2A1 的换道事件表，请先跑 V2A1")
+            with open(ev_path, encoding="utf-8") as ef:
+                evs = json.load(ef)
+            use_msg_only = (arm_name == "V2AReplayMsg")
+            sel = [e for e in evs if (not use_msg_only) or ("msg_t_recv" in e)]
+            plan_r, dup_r = {}, 0
+            for e in sel:
+                vid_r, t0_r = int(e["veh_id"]), float(e["t_start"])
+                if vid_r in plan_r:
+                    dup_r += 1
+                    plan_r[vid_r] = min(plan_r[vid_r], t0_r)
+                else:
+                    plan_r[vid_r] = t0_r
+            spec["lc_plan"] = plan_r
+            print(f"  [Replay] seed {seed} {arm_name}: 源事件 {len(evs)}，采用 {len(sel)}，"
+                  f"计划 {len(plan_r)}（同车冲突 {dup_r}）")
+            print(f"  [Replay] ⚠ {arm_name} 是无消息臂，lc_out 不会被消费，"
+                  f"执行率实测 0.000——本输出不得用于结论（record/error/回放臂执行率零）")
         # 匹配随机换人（严格版，Y1 / 1.2.7）
         if arm_name == "V2AYokedMatch":
             import numpy as _npM
