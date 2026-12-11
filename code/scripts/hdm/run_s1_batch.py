@@ -126,6 +126,10 @@ def _patch_controller():
 
     _o = C.ControllerConfig
 
+    # 2026-12-11 任务 1.1.9：MOBIL 参数族（环境变量覆盖，缺省保持协议锁）
+    _ath = os.environ.get("AAD_MOBIL_ATH")
+    _bsf = os.environ.get("AAD_MOBIL_BSAFE")
+
     class _P(_o):
         def __init__(self, **kw):
             kw["tau_act"] = 0.0
@@ -141,7 +145,18 @@ def _patch_controller():
     # perf：声明本实现为纯直通（u_safe = float(u_cmd)），ControllerHook 据此批量执行无消息车
     _passthrough._aad_passthrough = True
     C.ControllerV7.apply_safety = _passthrough
-    return MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
+    _mp = dict(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
+    if _ath is not None:
+        _mp["a_th"] = float(_ath)
+    if _bsf is not None:
+        _mp["b_safe"] = float(_bsf)
+    _mgs = os.environ.get("AAD_MOBIL_MINGAP")
+    if _mgs is not None:
+        _mp["min_gap_safe"] = float(_mgs)
+    _ttclc = os.environ.get("AAD_MOBIL_TTCLC")
+    if _ttclc is not None:
+        _mp["ttc_min_lc"] = float(_ttclc)
+    return MobilParams(**_mp)
 
 
 def _job(args):
