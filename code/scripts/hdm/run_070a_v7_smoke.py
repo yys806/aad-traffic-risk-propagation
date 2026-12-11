@@ -798,7 +798,10 @@ class ControllerHook:
                     self.v2_triggered.add(int(_vid))
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             a=float(_a), kind="fb"))
-                elif _eta <= _tadv and self.lc_out is not None and int(_vid) not in self.v2_triggered:
+                elif (_eta <= _tadv and self.lc_out is not None and int(_vid) not in self.v2_triggered
+                      # 2026-12-11 修复：v2 路径原先没有 no_lc_permit 守卫，
+                      # 导致「只减速不换道」臂会与 V2A1 逐位相同（假对照）。
+                      and not self.no_lc_permit):
                     # 2026-12-09 修复缺陷 4：v1 用 t + tau_react，v2 原用 t（立即），
                     # 导致 A1 与 V2A1 的差异混入「1 秒反应延迟」。现统一为 t + tau_react。
                     self.lc_out.setdefault(int(_vid), float(t) + self.tau_react)

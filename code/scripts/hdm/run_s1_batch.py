@@ -112,6 +112,12 @@ ARMS = {
     # ② 候选枯竭时不再退化成「随便一辆源道车」（那正是 1.1.2 只有 4% 的根因）；
     # ③ 独立 RNG，不碰主仿真随机流；④ 逐种子落 plan.json 供事后执行量核对。
     "V2AYokedMatch": dict(run_arm="10"),
+    # 只减速不换道（Y1 中介检验，2026-12-11）：v2 控制器不给换道许可。
+    # 🔴 **已实测为空臂**（种子 240：lc=31 与 A0 相同、窗口均速差 0.005 m/s、edi_far 92.04）。
+    # 根因：msg_mode="lanechange" 下根本不调用 adopt_message（无 v_tgt → 无主动减速），
+    # 消息的唯一执行通道就是换道许可。**不要再用它下任何结论**，见 record/1.2.7。
+    # 注：依赖 run_070a_v7_smoke:801 补上的 no_lc_permit 守卫（原 v2 路径漏了它）。
+    "V2ABrakeOnly": dict(run_arm="11b", hook_kw={"v2_control": True, "no_lc_permit": True}),
     # ---- S9 / 0.9.8 控制器参数敏感性（2026-12-10）----
     # 六个档位：w_tail ±30%、t_adv 10/30、tau_react 0.5/2.0
     # 命名规则：V2 + 参数名 + 取值（小数点去掉），一眼能看出改的是哪个参数
