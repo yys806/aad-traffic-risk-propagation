@@ -120,12 +120,10 @@ ARMS = {
     "V2ABrakeOnly": dict(run_arm="11b", hook_kw={"v2_control": True, "no_lc_permit": True}),
     # 换道回放（Y2 / Pd2，2026-12-11）：把 V2A1 的换道清单按 (车号, 时刻) 原样回放，**不发消息**，
     # 用来检验「整组换道本身是否足以复现现象」。ReplayAll 回放全部 111 条；ReplayMsg 只回放带
-    # msg_t_recv 的 45 条。
-    # 🔴 **已实测执行率 0.000（2026-12-11 23:30，种子 240：计划 89/32 条、执行 0 条）**。
-    # 根因：lc_plan 最终进 lc_out=lc_trigger，而它**只在消息处理路径里被消费**（"消息层写入、
-    # 内核读取"）——不发消息就没有许可可读。且按 1.2.7 的结论，消息的唯一动作就是授许可，
-    # 所以"等价回放 ≡ V2A1"，做出来也没有信息量。**两臂保留仅作失败证据，不得用于任何结论。**
-    # 见 record/error/回放臂执行率零-lc_out只在收到消息时触发.md
+    # msg_t_recv 的 45 条。lc_trigger 由内核独立消费（hdm_core_v3:845），与消息无关。
+    # 执行特性：换道有约 3 s 过渡期，lane 数组在过渡结束时才翻——核对执行率必须用
+    # 「计划时刻起 10 s 内是否换道」，不许用单帧相等（我曾因此误判为死臂，见
+    # record/error/我误判回放臂为死臂-核查窗口只有一帧.md）。
     "V2AReplayAll": dict(run_arm="10"),
     "V2AReplayMsg": dict(run_arm="10"),
     # ---- S9 / 0.9.8 控制器参数敏感性（2026-12-10）----
@@ -334,8 +332,7 @@ def _job(args):
             spec["lc_plan"] = plan_r
             print(f"  [Replay] seed {seed} {arm_name}: 源事件 {len(evs)}，采用 {len(sel)}，"
                   f"计划 {len(plan_r)}（同车冲突 {dup_r}）")
-            print(f"  [Replay] ⚠ {arm_name} 是无消息臂，lc_out 不会被消费，"
-                  f"执行率实测 0.000——本输出不得用于结论（record/error/回放臂执行率零）")
+            print(f"  [Replay] {arm_name} 计划已注入 lc_trigger；注意换道有 ~3 s 过渡期")
         # 匹配随机换人（严格版，Y1 / 1.2.7）
         if arm_name == "V2AYokedMatch":
             import numpy as _npM
