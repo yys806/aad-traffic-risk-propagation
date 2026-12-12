@@ -34,6 +34,8 @@ if HDM not in sys.path:
     sys.path.insert(0, HDM)
 
 BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0, open_road=(os.environ.get("AAD_OPEN_ROAD") == "1"),
+            lane_close_x=(float(os.environ["AAD_LANE_CLOSE_X"]) if os.environ.get("AAD_LANE_CLOSE_X") else None),
+            lane_close_n=int(os.environ.get("AAD_LANE_CLOSE_N", "1")),
             lane_change=True, controller=True, msg_mode="lanechange",
             hook_kw={"tau_react": 1.0}, lc_skip_mobil=False,
             lc_gap_min=25.0,
@@ -612,6 +614,10 @@ def main():
     ap.add_argument("--arms", default="A1,A0,Aw,Ap,B1,B0")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--lane-close-x", type=float, default=None,
+                    help="Y4.1-B（1.7.3）：封道点绝对坐标；给定即启用车道收窄")
+    ap.add_argument("--lane-close-n", type=int, default=1,
+                    help="被封车道数（编号 < n 的车道在 x_close 处终止），默认 1")
     ap.add_argument("--open-road", action="store_true", default=False,
                     help="Y4.1-B（1.7.1）：关掉周期环绕，按开放直道跑（指标同时去环形）")
     ap.add_argument("--hw", type=float, default=None,
@@ -627,6 +633,12 @@ def main():
                     help="装车率 0-1，默认 1=全部装车（S11 渗透率）")
     args = ap.parse_args()
     # 2026-12-10：allow_abbrev 默认 True 会让 --hw 静默匹配 --hw-side，必须显式检查
+    if args.lane_close_x is not None:
+        # Y4.1-B（1.7.3）：封道。必须走环境变量（worker 是独立进程）
+        os.environ["AAD_LANE_CLOSE_X"] = str(args.lane_close_x)
+        os.environ["AAD_LANE_CLOSE_N"] = str(args.lane_close_n)
+        BASE["lane_close_x"] = float(args.lane_close_x)
+        BASE["lane_close_n"] = int(args.lane_close_n)
     if args.open_road:
         # Y4.1-B（1.7.1）：开放直道——关环绕，指标去环形。
         # 🔴 必须走环境变量：worker 是独立进程（spawn），改 BASE 传不过去（实测两次结果逐位相同）。

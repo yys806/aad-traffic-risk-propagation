@@ -31,7 +31,7 @@ from hdm_core_v2 import (
     head_profile,
 )
 from hdm_msg import count_episodes
-from mobil import MobilParams, decide_step_lane_changes
+from mobil import MobilParams, decide_step_lane_changes, idm_accel_deterministic
 from aad_fast import FAST as _FAST
 
 # ---------------- 多车道几何与冻结常量 ----------------
@@ -679,6 +679,14 @@ def run(
     # ---- 源车有限脉冲（持续车流下必须给 hold，否则永久阻塞）----
     head_hold=None,
     head_recover_rate=1.5,
+    # ---- Y4.1-B 方案一（1.7.3）：车道收窄（施工封道）----
+    # lane_close_x=None 表示关闭，全流程逐位不变。
+    # 语义：编号 < lane_close_n 的车道在 x >= lane_close_x 处不存在；
+    # 这些车道上的车在 x_close 处被一辆「幽灵墙车」（v=0、位置 x_close + P.L）挡住，
+    # 只能向编号更大的车道合流（绝不向更外侧换）。
+    lane_close_x=None,
+    lane_close_n=1,
+    merge_b_safe=3.0,
 ):
     """三车道 + MOBIL 换道 HDM 仿真内核。
 
@@ -798,6 +806,23 @@ def run(
     sq = np.sqrt(2.0 * dt / P.taur)
     fixed_set = set(fixed_vehicles) if fixed_vehicles else set()
 
+    # ---- Y4.1-B 方案一（1.7.3）：封道初始合法性 ----
+    # 封闭车道在 x >= x_close 处不存在，初态里落在该区域的车必须挪到相邻可用车道，
+    # 否则第 0 帧就是「车在墙上」。lane_close_x=None 时整段跳过，逐位不变。
+    if lane_close_x is not None:
+        # 🔴 按「位置交替」分配到各可用车道，不能全塞进 1 号道：
+        # 实测全塞进 1 号道会让该段密度骤增，37 s 就出现慢车追尾（gap=-0.46，v=2.1/6.8）。
+        _xc0 = float(lane_close_x)
+        _avail = list(range(int(lane_close_n), int(n_lanes)))
+        if _avail:
+            _k = 0
+            for _i in range(N):
+                if int(lane[_i]) < int(lane_close_n) and float(x[_i]) >= _xc0:
+                    _c = _avail[_k % len(_avail)]
+                    _k += 1
+                    lane[_i] = _c
+                    y[_i] = lane_center_y(_c, lane_width)
+
     for k in range(total):
         t = k * dt
         t_end = (k + 1) * dt
@@ -842,6 +867,66 @@ def run(
                         lc_trigger.setdefault(_i, t)
 
         # 1.5) 换道触发（两条来源共用：AAD 消息许可 + 简化的自主换道）
+        # ---- Y4.1-B（1.7.3）合流：封闭车道上的车必须换到编号更大的车道 ----
+        # 与消息/自主换道独立成第三通道（cause="merge"），不进 lc_done、不进 v2_triggered。
+        # 安全判据用 merge_b_safe（默认 3.0）：主批的 b_safe=0.01 会让停住的车永远汇不进去。
+        if lane_close_x is not None and enable_lane_change and n_lanes > 1:
+            _xc = float(lane_close_x)
+            for _i in range(1, N):
+                if int(lane[_i]) >= int(lane_close_n) or bool(lc_active[_i]):
+                    continue
+                _gap_to_wall = _xc - float(x[_i]) - float(P.L)
+                # 只在墙前一定距离内（按自身速度算的制动距离 + 换道时长）才强制合流
+                # 触发距离必须足够早：车还在动的时候才换得出去。
+                # 实测（1.7.3 诊断）：按「制动距离+T_lc+20 m」触发太晚，等触发时车已排队、
+                # 后车间隙只剩 0.3 m，合流 0 次 → 死锁。改为制动距离 + 2×T_lc + 150 m。
+                _need = (float(v[_i]) ** 2 / (2.0 * 1.5)
+                         + 2.0 * float(v[_i]) * mparams.T_lc + 150.0)
+                if _gap_to_wall > _need:
+                    continue
+                if t < float(cooldown_until[_i]) - 1e-12:
+                    continue
+                _cur = int(lane[_i])
+                _tgt = int(lane_close_n) if _cur < int(lane_close_n) else _cur + 1
+                if _tgt >= n_lanes:
+                    continue
+                # 目标车道安全：间隙 >= min_gap_safe，且后车不被逼急刹（b_safe=merge_b_safe）
+                _ok = True
+                _ldr = lane_index.get_leader(_i, lane_id=_tgt)
+                _fol = lane_index.get_follower(_i, lane_id=_tgt)
+                if _ldr is not None:
+                    _g = (float(x[_ldr]) - float(x[_i])) % period if period else float(x[_ldr]) - float(x[_i])
+                    if _g < float(mparams.min_gap_safe):
+                        _ok = False
+                # 合流判据：只用间隙（前后 >= min_gap_safe）+ 后车 TTC。
+                # 不用 b_safe 否决：Claude 算过 b_safe=0.01 会让停住的车永远汇不进去；
+                # 而 merge_b_safe=3.0 在旁道间距 80 m 下也几乎必然否决（实测合流 0 次）。
+                if _ok and _fol is not None:
+                    _g2 = (float(x[_i]) - float(x[_fol])) % period if period else float(x[_i]) - float(x[_fol])
+                    if _g2 < float(mparams.min_gap_safe):
+                        _ok = False
+                    else:
+                        _closing = float(v[_fol]) - float(v[_i])
+                        if _closing > 0.5 and _g2 / _closing < float(lc_ttc_min):
+                            _ok = False
+                if not _ok:
+                    continue
+                lc_active[_i] = True
+                lc_from[_i] = _cur
+                lc_to[_i] = _tgt
+                lc_t_start[_i] = t
+                lc_intruded[_i] = False
+                last_lc_start[_i] = t
+                lc_event_idx[_i] = len(lc_events)
+                cooldown_until[_i] = float(t) + float(mparams.cooldown)
+                lc_events.append(dict(
+                    veh_id=int(_i), from_lane=_cur, to_lane=_tgt,
+                    t_start=float(t), t_end=None,
+                    x_start=float(x[_i]), x_end=None,
+                    gain_self=0.0, gain_other=0.0, incentive=0.0,
+                    a_new_follower=0.0, cause="merge",
+                ))
+
         if lc_trigger and enable_lane_change and n_lanes > 1:
             # 2.4.5 限流：滚动窗口内已批准数达到上限则本帧不再批准（记录被拦次数）
             if lc_rate_max and lc_rate_max > 0:
@@ -856,6 +941,12 @@ def run(
                 for _tgt in (_cur - 1, _cur + 1):
                     if _tgt < 0 or _tgt >= n_lanes:
                         continue
+                    # Y4.1-B（1.7.3）：禁止换入「即将/已经不存在」的车道
+                    if lane_close_x is not None and int(_tgt) < int(lane_close_n):
+                        _would_cross = (float(_pos) + max(float(_v_me), 0.0) * mparams.T_lc
+                                        >= float(lane_close_x))
+                        if _would_cross:
+                            continue
                     _ok = True
                     for _j in range(N):
                         if _j == _vid:
@@ -929,6 +1020,14 @@ def run(
                 # perf：无过渡车时复用步初索引（AAD_FAST=0 退回每次重建）
                 base_index=(lane_index if _FAST else None),
             )
+            # Y4.1-B（1.7.3）：MOBIL 通道也要禁止换入封闭车道
+            # （内核触发表已经禁了，但 MOBIL 是独立通道，漏了它车会自己开进死路）
+            if lane_close_x is not None and decs:
+                _xcM = float(lane_close_x)
+                decs = [d for d in decs
+                        if not (int(getattr(d, "to_lane", -1)) < int(lane_close_n)
+                                and float(x[int(d.veh_id)]) + max(float(v[int(d.veh_id)]), 0.0) * mparams.T_lc
+                                >= _xcM)]
             if mobil_dry_run:
                 for dec in decs:
                     lc_dry_run_log.append(
@@ -991,6 +1090,28 @@ def run(
             period=period,
         )
 
+        # ---- Y4.1-B（1.7.3）幽灵墙：封闭车道在 x_close 处视为静止障碍 ----
+        # IDM 的前车来自 lane_index，改 hist_x 无效；因此直接按 IDM 公式算出
+        # 「以墙为前车」的加速度，再与现有加速度取较小值（更保守）。
+        # 这样墙在任何距离都可见（不是进区才突然出现），且不触碰 lane_index。
+        if lane_close_x is not None:
+            _xc = float(lane_close_x)
+            for _i in range(N):
+                if int(lane[_i]) >= int(lane_close_n):
+                    continue
+                # 🔴 换道过渡期的车仍受墙约束：横向移动要 T_lc=3 s，车以 20 m/s 能跑 60 m，
+                # 足够越过封道点（实测穿墙 2 辆）。按 lc_from 判断它「还在不在封闭车道」。
+                if bool(lc_active[_i]) and int(lc_from[_i]) >= int(lane_close_n):
+                    continue          # 从非封闭车道换出，不受墙约束
+                _gap_wall = _xc - float(x[_i]) - float(P.L)   # 净距
+                if _gap_wall <= -float(P.L):
+                    continue          # 已越过封道点（初始合法性已保证不发生）
+                _vi = float(v[_i])
+                _v0i = float(v0_arr[_i]) if v0_arr is not None else float(v_eq)
+                _ai_wall = idm_accel_deterministic(
+                    _vi, float(x[_i]), _xc + float(P.L), 0.0, v0=_v0i)
+                if _ai_wall < new_acc[_i]:
+                    new_acc[_i] = _ai_wall
         raw_min = float(np.min(new_acc[1:])) if N > 1 else 0.0
         if raw_min < preclip_min:
             preclip_min = raw_min
