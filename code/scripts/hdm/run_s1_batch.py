@@ -97,6 +97,11 @@ _P = _idm_snapshot()
 ARMS = {
     "A1": dict(run_arm="11b"),
     "A0": dict(run_arm="10"),
+    # Y2.3-A 功效试点臂（2026-12-12，任务 1.6.3）：不发消息，只在 t0 强制一辆车换道一次。
+    # 选车规则冻结见 record/1.6.3 §四：t0=25 s、源道距源车 600±50 m、取最接近 600 m 的一辆、目标道 +1。
+    # 只注入既有的 lc_plan（内核 lc_trigger，5 个臂已在用），**不改内核**。
+    # 依赖同种子 A0 npz（先跑 --arms A0）；候选为空则记「未施加」，不补不扩窗。
+    "V2AImpulse": dict(run_arm="10"),
     # Aw：区内随机靶向。三家评审指出「下游错位」在构造上恒等于无消息（收信车全在
     # 目标区外、300 s 内绕不回），不成其为对照。改成在目标区（源车上游 400–1500 m）
     # 内随机抽与真靶向等量的车发同一条消息：收信车数量相同、换道都发生在目标区，
@@ -282,6 +287,34 @@ def _job(args):
             times = [float(e["t_start"]) for e in msg_evs]
             _r.shuffle(times)   # 时刻分布不变，只打乱「谁在哪个时刻换」
             spec["lc_plan"] = dict(zip(vehs, times))
+        # Y2.3-A 功效试点（2026-12-12，任务 1.6.3）：单次强制换道。
+        # 规则冻结见 record/1.6.3 §四，跑后不许改。不动内核，只注入 lc_plan。
+        if arm_name == "V2AImpulse":
+            import numpy as _npi
+            a0_path = os.path.join(out_dir, f"A0_{seed}.npz")
+            if not os.path.exists(a0_path):
+                raise RuntimeError("V2AImpulse 需要同种子 A0 npz（先跑 --arms A0）")
+            with _npi.load(a0_path) as _z:
+                _x = _z["x"]
+                _lane = _z["lane"]
+            _K = min(int(round(25.0 / 0.05)), _x.shape[0] - 1)
+            _xsrc = float(_x[_K, 0])
+            _d = (_xsrc - _x[_K, 1:]) % float(BASE["L"])
+            _m = (_lane[_K, 1:] == 0) & (_d >= 550.0) & (_d <= 650.0)
+            _idx = _npi.where(_m)[0]
+            _rec = {"applied": False, "t0": 25.0, "n_cand": int(_idx.size)}
+            if _idx.size == 0:
+                print(f"  [Impulse] seed {seed}: 候选池为空 → 未施加")
+            else:
+                _pick = int(_idx[_npi.argmin(_npi.abs(_d[_idx] - 600.0))] + 1)
+                spec["lc_plan"] = {_pick: 25.0}
+                _rec.update(applied=True, veh=_pick, dist=round(float(_d[_pick - 1]), 2),
+                            lane_from=int(_lane[_K, _pick]))
+                print(f"  [Impulse] seed {seed}: 强制车 {_pick}"
+                      f"（距源车 {_d[_pick-1]:.1f} m，车道 {int(_lane[_K,_pick])}）@ 25.0 s")
+            with open(os.path.join(out_dir, f"impulse_{seed}.json"), "w", encoding="utf-8") as _f:
+                json.dump(_rec, _f, ensure_ascii=False)
+
         # Yoked 配对臂（V2AYoked，2026-12-09 三家建议）：保留真消息的「放行时机」，
         # 但把换道人选换成随机抽的其他源道车。与 A1PN（保留人选、打乱时机）互补，
         # 用来分离「谁换」和「何时换」。
