@@ -853,11 +853,35 @@ def _safety_ignores_lead(ctl) -> bool:
 MSG_QUEUE_SPEED = 3.0
 
 
+def _msg_latency():
+    """名义「检测 + 传输」时延（秒）。可用 AAD_MSG_LATENCY="检测,传输" 覆盖。
+
+    2026-12-12 审查（1.4.9 D5）：载荷里写 t_gen=t_evt+0.5、t_recv=t_evt+0.6，
+    但消息在当前步就被采纳（实际 t_evt+DT 量级），时间链 t_gen ≤ t_adopt 不成立。
+    默认 **0/0（理想单步通信）**：实测与旧 0.5/0.1 标签在主批 20 种子 V2A1 上逐条相同，
+    故把默认改为 0 以消除「载荷时间晚于实际采纳」的矛盾；旧口径用 AAD_MSG_LATENCY=0.5,0.1 复现。
+    """
+    raw = os.environ.get("AAD_MSG_LATENCY", "")
+    if not raw:
+        # 2026-12-12 决定：默认改为「理想单步通信」（τ_gen = τ_comm = 0），
+        # 使载荷时间与实际采纳时刻一致（t_gen = t_recv = t_evt ≤ t_adopt）。
+        # 实测 20 个种子 V2A1：零延迟与旧的 0.5/0.1 标签在 edi_far 与换道数上
+        # **逐条完全相同**（40/40 比对无差异），所以这是纯标签修正、不改结论。
+        # 要复现旧标签或做真实时延敏感性，传 AAD_MSG_LATENCY=0.5,0.1。
+        return 0.0, 0.0
+    try:
+        a, b = (raw.split(",") + ["0"])[:2]
+        return float(a), float(b)
+    except Exception:  # noqa: BLE001
+        return 0.0, 0.0
+
+
 def build_message(kind: str, t_evt: float, x_src: float, v_src: float,
                   lane_src: int = 0, ttl: float = 1.0e9):
-    """消息载荷。t_evt 是真实急刹起点，检测 0.5 s + 传输 0.1 s。"""
-    t_gen = t_evt + 0.5
-    t_recv = t_gen + 0.1
+    """消息载荷。t_evt 是真实急刹起点；检测/传输时延默认 0（可用 AAD_MSG_LATENCY 覆盖）。"""
+    _det, _com = _msg_latency()
+    t_gen = t_evt + _det
+    t_recv = t_gen + _com
     return C.Message(
         event_id=1,
         message_id=1 if kind == "RISK" else 2,
