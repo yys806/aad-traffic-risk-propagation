@@ -19,9 +19,17 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 import math
+import os as _os
 from typing import Iterable, Optional
 
 import numpy as np
+
+# Y3.1-B（任务 1.6.7）：消息减速律的下限（m/s²）。
+# 原为硬编码 -3.0；此处默认 3.0 **等价于原行为，逐位不变**。
+# 只在「只减速」臂做律形敏感性时用 AAD_DECEL_CAP 覆盖（1.5 / 5.0）。
+_DECEL_CAP = float(_os.environ.get("AAD_DECEL_CAP", "3.0"))
+if not math.isfinite(_DECEL_CAP) or _DECEL_CAP <= 0.0:
+    raise ValueError(f"AAD_DECEL_CAP 必须为正数，得到 {_DECEL_CAP!r}")
 
 from msg_lifecycle import (
     LifecycleRecord,
@@ -465,7 +473,10 @@ class ControllerV7:
             return ControlResult(state.a_hdm, math.inf, False, record, record.exit_reason)
         if item.message.kind == "PLACEBO":
             return ControlResult(state.a_hdm, math.inf, False, record)
-        a_msg = max((state.v_tgt - state.v_v) / self.config.T_horizon, -3.0)
+        # 2026-12-12（任务 1.6.7，Y3.1-B 减速律敏感性）：
+        # 原为硬编码 -3.0。改为可用环境变量 AAD_DECEL_CAP 覆盖，**默认 3.0 即原行为、逐位不变**。
+        # 仅用于「只减速」臂的律形敏感性检验，不影响任何既有臂。
+        a_msg = max((state.v_tgt - state.v_v) / self.config.T_horizon, -_DECEL_CAP)
         u_cmd = min(state.a_hdm, a_msg)
         record.update_state("ACTIONABLE")
         return ControlResult(u_cmd, a_msg, True, record)

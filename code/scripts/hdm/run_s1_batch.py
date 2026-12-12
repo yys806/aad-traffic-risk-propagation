@@ -110,6 +110,11 @@ ARMS = {
     # no_lc_permit 是 1.2.7 为 V2ABrakeOnly 加的守卫；配 gradient 后应「只减速不换道」。
     "V2A1GradNoLC": dict(run_arm="11b", hook_kw={"v2_control": True, "no_lc_permit": True},
                           msg_mode="gradient"),
+    # Y3.2 决策异质性（2026-12-12，任务 1.6.8）：提前量 t_adv 按对数正态逐车抽，
+    # 均值锁在 20 s、标准差 = t_adv_sigma（秒）。现有机制，σ=0 时零影响且不消耗随机数。
+    "V2AdvS3": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 3.0}),
+    "V2AdvS6": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 6.0}),
+    "V2AdvS12": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 12.0}),
     # Aw：区内随机靶向。三家评审指出「下游错位」在构造上恒等于无消息（收信车全在
     # 目标区外、300 s 内绕不回），不成其为对照。改成在目标区（源车上游 400–1500 m）
     # 内随机抽与真靶向等量的车发同一条消息：收信车数量相同、换道都发生在目标区，
