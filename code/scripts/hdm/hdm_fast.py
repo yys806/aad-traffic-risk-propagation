@@ -132,6 +132,51 @@ def lane_index_build_fast(li, effective_extra):
     return True
 
 
+# ---------------------------------------------------------------- 创新记录/回放（1.5.0）
+# 目的：让 B0（无事件、不固定 0 号车）复用 A0 实际抽到的随机数，消掉
+# 「固定车跳过抽样 → 两臂随机流错位」导致的伪分叉（见 record/1.5.0）。
+# 默认全部为 None：不记录、不回放，走原路径，逐位不变。
+_INNOV_REC = None       # dict: 步号 k -> (ids, z[m,2])，跑完再拼成数组
+_INNOV_PLAY = None      # (n_step, N, 2) float32：B0 从这里取
+_INNOV_FILL = None      # 回放遇到 A0 未抽的格（如事件期 0 号车）时的补充流
+
+
+def innov_start(mode: str, source=None, fill_seed: int = 20261212):
+    """开启记录或回放。mode: "record" | "play"。"""
+    global _INNOV_REC, _INNOV_PLAY, _INNOV_FILL
+    if mode == "record":
+        _INNOV_REC = {}
+        _INNOV_PLAY = None
+        _INNOV_FILL = None
+        return _INNOV_REC
+    if mode == "play":
+        buf = np.asarray(source, dtype=np.float32)
+        if buf.ndim != 3 or buf.shape[2] != 2:
+            raise ValueError(f"创新缓冲形状应为 (n_step, N, 2)，实际 {buf.shape}")
+        _INNOV_PLAY = buf
+        _INNOV_REC = None
+        _INNOV_FILL = np.random.default_rng(int(fill_seed))
+        return _INNOV_PLAY
+    raise ValueError(f"未知 mode: {mode}")
+
+
+def innov_stop(n_step: int = 0, n_veh: int = 0):
+    """关闭记录/回放。记录模式下把字典拼成 (n_step, N, 2) 数组返回（未抽的格为 NaN）。"""
+    global _INNOV_REC, _INNOV_PLAY, _INNOV_FILL
+    rec = _INNOV_REC
+    out = None
+    if rec is not None:
+        if not n_step:
+            n_step = (max(rec) + 1) if rec else 0
+        if not n_veh:
+            n_veh = max((int(ids.max()) + 1) for ids, _ in rec.values()) if rec else 0
+        out = np.full((int(n_step), int(n_veh), 2), np.nan, dtype=np.float32)
+        for k, (ids, z) in rec.items():
+            out[int(k), ids, :] = z
+    _INNOV_REC = _INNOV_PLAY = _INNOV_FILL = None
+    return out
+
+
 def car_accels_multilane_fast(
     k, hist_x, hist_v, hist_a, N, n_a, Tp, dt, noise, ws, wv, rng, e, sq, bmax_arr,
     lane_index, lc_active=None, lc_from=None, lc_to=None, fixed_vehicles=(0,), v0_arr=None,
@@ -194,12 +239,22 @@ def car_accels_multilane_fast(
         if lo or lt:
             draw[i] = True
     if noise:
-        d_ids = np.nonzero(draw)[0]
-        m = len(d_ids)
-        if m:
-            z = rng.standard_normal(2 * m).reshape(m, 2)
-            ws[d_ids] = e * ws[d_ids] + sq * z[:, 0]
-            wv[d_ids] = e * wv[d_ids] + sq * z[:, 1]
+            d_ids = np.nonzero(draw)[0]
+            m = len(d_ids)
+            if m:
+                if _INNOV_PLAY is not None:
+                    # 回放：优先用 A0 在 (k, 车号) 抽到的值；A0 那格没抽（如事件期 0 号车）
+                    # 就用独立的补充流，绝不动主 RNG，保持 A0 自己逐位不变。
+                    z = np.array(_INNOV_PLAY[k, d_ids, :], dtype=np.float64)
+                    miss = ~np.isfinite(z).all(axis=1)
+                    if miss.any():
+                        z[miss] = _INNOV_FILL.standard_normal((int(miss.sum()), 2))
+                else:
+                    z = rng.standard_normal(2 * m).reshape(m, 2)
+                if _INNOV_REC is not None:
+                    _INNOV_REC[int(k)] = (d_ids, np.array(z, dtype=np.float32))
+                ws[d_ids] = e * ws[d_ids] + sq * z[:, 0]
+                wv[d_ids] = e * wv[d_ids] + sq * z[:, 1]
 
     # 非换道、无前车：自由流（逐车，罕见）
     for i in nonlc_ids[ldr_all[nonlc_ids] < 0]:

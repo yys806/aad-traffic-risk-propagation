@@ -444,7 +444,30 @@ def _job(args):
         kw = dict(BASE)
         kw["mobil_params"] = MP
         kw.update(spec)
+        # ---- 1.5.0 创新记录/回放（默认关闭，不影响任何既有结果）----
+        # AAD_INNOV_REC=目录 → 记录本种子每步每车抽到的随机数
+        # AAD_INNOV_PLAY=目录 → 回放该目录里 <seed> 的创新（用于 B0 复用 A0 的噪声）
+        _rec_dir = os.environ.get("AAD_INNOV_REC", "")
+        _play_dir = os.environ.get("AAD_INNOV_PLAY", "")
+        _HF = None
+        if _play_dir:
+            import hdm_fast as _HF
+            _ip = os.path.join(_play_dir, f"innov_{seed}.npz")
+            if not os.path.exists(_ip):
+                raise RuntimeError(f"缺创新文件：{_ip}（先跑 A0 并开 AAD_INNOV_REC）")
+            with np.load(_ip) as _z:
+                _HF.innov_start("play", source=_z["z"])
+        elif _rec_dir:
+            import hdm_fast as _HF
+            _HF.innov_start("record")
+
         out, res = R.run_one(run_arm, seed, **kw)
+
+        if _HF is not None:
+            _buf = _HF.innov_stop()
+            if _rec_dir and _buf is not None:
+                os.makedirs(_rec_dir, exist_ok=True)
+                np.savez_compressed(os.path.join(_rec_dir, f"innov_{seed}.npz"), z=_buf)
 
         tag = f"{arm_name}_{seed}"
         np.savez_compressed(
