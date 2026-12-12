@@ -102,6 +102,14 @@ ARMS = {
     # 只注入既有的 lc_plan（内核 lc_trigger，5 个臂已在用），**不改内核**。
     # 依赖同种子 A0 npz（先跑 --arms A0）；候选为空则记「未施加」，不补不扩窗。
     "V2AImpulse": dict(run_arm="10"),
+    # Y3.1-A 探针（2026-12-12，任务 1.6.5）：验证「消息真正减速」通道是否存在。
+    # 只用于冒烟：跑 1 次与 A0 对比窗口均速 / 换道数 / EDI。
+    # msg_mode="gradient" 会写 v_tgt（run_070a_v7_smoke.py:177）；若 v2 路径绕过它，就是空臂。
+    "V2A1Grad": dict(run_arm="11b", hook_kw={"v2_control": True}, msg_mode="gradient"),
+    # Y3.1-A 探针二：减速 + 禁换道（Y3.1-A 真正要的那个臂）。
+    # no_lc_permit 是 1.2.7 为 V2ABrakeOnly 加的守卫；配 gradient 后应「只减速不换道」。
+    "V2A1GradNoLC": dict(run_arm="11b", hook_kw={"v2_control": True, "no_lc_permit": True},
+                          msg_mode="gradient"),
     # Aw：区内随机靶向。三家评审指出「下游错位」在构造上恒等于无消息（收信车全在
     # 目标区外、300 s 内绕不回），不成其为对照。改成在目标区（源车上游 400–1500 m）
     # 内随机抽与真靶向等量的车发同一条消息：收信车数量相同、换道都发生在目标区，
