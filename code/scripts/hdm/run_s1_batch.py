@@ -33,7 +33,7 @@ HDM = os.path.dirname(os.path.abspath(__file__))   # 2026-12-12：不再硬编�
 if HDM not in sys.path:
     sys.path.insert(0, HDM)
 
-BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0,
+BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0, open_road=(os.environ.get("AAD_OPEN_ROAD") == "1"),
             lane_change=True, controller=True, msg_mode="lanechange",
             hook_kw={"tau_react": 1.0}, lc_skip_mobil=False,
             lc_gap_min=25.0,
@@ -607,6 +607,8 @@ def main():
     ap.add_argument("--arms", default="A1,A0,Aw,Ap,B1,B0")
     ap.add_argument("--out", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--open-road", action="store_true", default=False,
+                    help="Y4.1-B（1.7.1）：关掉周期环绕，按开放直道跑（指标同时去环形）")
     ap.add_argument("--hw", type=float, default=None,
                     help="源车道车头间距（m），默认 45。**必须显式声明，否则 --hw 会被 argparse "
                          "前缀缩写静默当成 --hw-side，跑错配置且不报错**")
@@ -620,6 +622,11 @@ def main():
                     help="装车率 0-1，默认 1=全部装车（S11 渗透率）")
     args = ap.parse_args()
     # 2026-12-10：allow_abbrev 默认 True 会让 --hw 静默匹配 --hw-side，必须显式检查
+    if args.open_road:
+        # Y4.1-B（1.7.1）：开放直道——关环绕，指标去环形。
+        # 🔴 必须走环境变量：worker 是独立进程（spawn），改 BASE 传不过去（实测两次结果逐位相同）。
+        os.environ["AAD_OPEN_ROAD"] = "1"
+        BASE["open_road"] = True
     if args.hw is not None:
         os.environ["AAD_HW"] = str(args.hw)
     if args.hw_side is not None:

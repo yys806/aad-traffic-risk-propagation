@@ -51,7 +51,7 @@ def build_initial(ns, L, n_lanes, seed):
     return x, lane
 
 
-def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="fixed", down=0.0, near_skip=0.0):
+def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="fixed", down=0.0, near_skip=0.0, cyclic=True):
     """目标区内 EDI（主结局）与区内车·秒。
 
     目标区 = 源车上游 zone_len 米（按行驶方向），环形下用「源车到该车的后退距离」判定：
@@ -74,7 +74,9 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
         # mode="tracking"：窗口锚在**源车当前位置**（源车坐标系上游 zone_len）
         # mode="fixed"   ：窗口锚在 t_evt 时刻源车位置（绝对空间段）
         anchor = float(hx[k, 0]) if mode == "tracking" else x_src
-        d = (anchor - xs) % L
+        # open_road（Y4.1-B / 1.7.1）：非环时不做取模，d = 锚点 − x；
+        # 车跑到锚点前方（d<=0）自然落在区外，无需额外处理。
+        d = ((anchor - xs) % L) if cyclic else (anchor - xs)
         # 区段 = 锚点上游 zone_len，可再向下游延伸 down 米（覆盖源车前进的距离）
         in_zone = ((d > _lo) & (d <= zone_len)) if down <= 0 else ((d <= zone_len) | (d >= L - down))
         zone_frames += int(in_zone.sum())
@@ -94,7 +96,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None, fake_source=False):
+def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None, fake_source=False, open_road=False):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -200,7 +202,7 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
         x_init=x_init,
         enable_lane_change=lane_change,
         fixed_vehicles=(0,),
-        periodic=True,
+        periodic=not open_road,
         L_period=L,
         head_hold=hold,
         acc_hook=acc_hook,
@@ -253,21 +255,24 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
     x_src = float(hx[min(k_src, hx.shape[0] - 1), 0])
 
     edi, edi_norm, zone_car_s, segs_in_zone, zone_car_frac = zone_edi(
-        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="tracking"
+        res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="tracking",
+        cyclic=not open_road
     )
     # 协议锁 v1.4 §2.1：目标区 = 源车上游 1.5 km 固定锚（原为 1000.0，与协议不符，2026-11-29 修正）
     edi_fix, edi_fix_norm, zone_s_fix, _, _ = zone_edi(
-        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
+        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed",
+        cyclic=not open_road
     )
     # 1.5 km 口径车·秒（P003：此前只输出 1 km 的 zone_car_seconds，配给 1.5 km 分子会错位）
     zone_car_seconds_fixed_anchor = zone_s_fix
     # AAD 2.2.0（Gemini r45）：远场目标区 = 源车上游 [400, 1500] m，剔除近场局域激波带。
     # 主指标改用它；[0, 1500] 全上游口径保留作补充对照。
     edi_far, edi_far_norm, zone_s_far, _, _ = zone_edi(
-        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", near_skip=400.0
+        res, x_src, L, zone_len=1500.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", near_skip=400.0, cyclic=not open_road
     )
     edi_near, edi_near_norm, zone_s_near, _, _ = zone_edi(
-        res, x_src, L, zone_len=400.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed"
+        res, x_src, L, zone_len=400.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed",
+        cyclic=not open_road
     )
     edi_buf, edi_buf_norm, zone_s_buf, _, _ = zone_edi(
         res, x_src, L, zone_len=1000.0, k0=k_src, drac_th=3.4, cap=5.6, mode="fixed", down=400.0
