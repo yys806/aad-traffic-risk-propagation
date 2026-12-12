@@ -687,6 +687,8 @@ def run(
     lane_close_x=None,
     lane_close_n=1,
     merge_b_safe=3.0,
+    wall_from_lane=True,
+    permanent_head=False,
 ):
     """三车道 + MOBIL 换道 HDM 仿真内核。
 
@@ -798,6 +800,7 @@ def run(
     )
     x_prev = x.copy()
     v_prev = v.copy()
+    x_head_pin = float(x[0]) if permanent_head else 0.0
     # 源车恢复完成后交还跟驰模型：跟驰计算不再把它当固定车，但风险统计仍排除它
     head_released = False
     head_v_start = None   # 接管那一刻源车的实际速度（避免速度跳变、保证四臂同源）
@@ -829,7 +832,9 @@ def run(
         # 🔴 只在**预热结束之后**才接管源车。预热期让它正常跟驰，否则无事件臂与
         # 事件臂的源车从第 0 秒就分叉（事件臂被写死 v_eq、无事件臂按跟驰），
         # 四臂的源车轨迹不可比（实测 t_evt 时刻位置差 7.8 m）。
-        if 0 in fixed_set and v_target is not None and t >= warm:
+        # Y4.1-B（1.7.4）：permanent_head 时源车从 t=0 就固定（预热期也不许跑，
+        # 否则 20 s × 22 m/s = 440 m 会直接越过封道点）
+        if 0 in fixed_set and v_target is not None and (t >= warm or permanent_head):
             # 🔴 只有**有事件**时源车才被外部速度剖面驱动。无事件臂（v_target=None）里
             # 若仍写死 v[0]=v_eq，源车会以平衡车速追穿已因噪声降速的前车（实测 −4.97 重叠）。
             # 外部速度剖面只在事件窗口内生效；恢复完成必须**交还跟驰模型**，
@@ -838,6 +843,12 @@ def run(
             if head_hold is not None and v_target is not None:
                 _t_recover = abs(v_eq - v_target) / max(head_recover_rate, 1e-9)
                 _release = warm + ramp + head_hold + _t_recover
+            if permanent_head:
+                # Y4.1-B（1.7.4）封道即事件：源车就是墙。
+                # 不依赖 head_profile（它在 ramp 前会保持原速），直接每帧写 v=0。
+                v[0] = 0.0
+                acc[0] = 0.0
+                _release = 0.0      # 让下面的 if 分支跳过 head_profile 写入
             if _release is None or t <= _release:
                 if head_v_start is None:
                     head_v_start = float(v[0])
@@ -1094,7 +1105,7 @@ def run(
         # IDM 的前车来自 lane_index，改 hist_x 无效；因此直接按 IDM 公式算出
         # 「以墙为前车」的加速度，再与现有加速度取较小值（更保守）。
         # 这样墙在任何距离都可见（不是进区才突然出现），且不触碰 lane_index。
-        if lane_close_x is not None:
+        if lane_close_x is not None and wall_from_lane:
             _xc = float(lane_close_x)
             for _i in range(N):
                 if int(lane[_i]) >= int(lane_close_n):
@@ -1140,6 +1151,11 @@ def run(
                 acc[modified] = (v_new[modified] - v[modified]) / dt
         x_new = x + 0.5 * (v + v_new) * dt
         v, x = v_new, x_new
+        if permanent_head and 0 in fixed_set:
+            # Y4.1-B（1.7.4）：源车就是墙，位置钉死在初值（否则浮点残速会漂移，
+            # 实测 20 s 后漂到 x_close+4.97 m，导致「穿墙 1 辆」）
+            x[0] = x_head_pin
+            v[0] = 0.0
 
         # 4) 推进横向过渡（M3：T_lc 内线性插值 y）
         if enable_lane_change and np.any(lc_active):

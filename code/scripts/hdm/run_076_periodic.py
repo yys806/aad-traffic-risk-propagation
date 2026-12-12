@@ -96,7 +96,7 @@ def zone_edi(res, x_src, L, zone_len=1000.0, k0=0, drac_th=3.4, cap=5.6, mode="f
     return tot, norm, car_s, None, frac
 
 
-def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None, fake_source=False, open_road=False, lane_close_x=None, lane_close_n=1):
+def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=15.0, event_gap=500.0, lane_change=True, controller=False, msg_mode="blanket", fix_release=True, hook_kw=None, v_queue=V_TARGET_EVENT, lc_skip_mobil=None, hw_side=None, msg_x_offset=0.0, mobil_params=None, auto_lc=False, penetration=1.0, lc_gap_min=25.0, lc_ttc_min=4.0, lc_rate_window=0.0, lc_rate_max=0, random_target=False, random_seed=0, msg_lo=0.0, msg_hi=None, msg_kind=None, lc_plan=None, fake_source=False, open_road=False, lane_close_x=None, lane_close_n=1, close_as_event=False):
     """arm: 00 / 01 / 10 / 11 / 11b
 
     msg_mode="blanket"  = 11a 一刀切（config.factor 倍）
@@ -106,10 +106,30 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
     src, opn = arm[0] == "1", arm[1] == "1"
     # 分车道密度：源车道按 hw（密，出事才堵得住），旁车道按 hw_side（疏，才有换出的空间）
     _hw_side = float(hw_side) if hw_side else float(hw)
-    ns = [int(round(L / float(hw)))] + [int(round(L / _hw_side))] * (n_lanes - 1)
-    n_per_lane = ns[0]
-    N = int(sum(ns))
-    x_init, lane_init = build_initial(ns, L, n_lanes, seed)
+    # ---- Y4.1-B 方案一（1.7.4）：封道即事件 ----
+    # close_as_event=True 时：封闭车道只铺到 x_close 之前（方案 A），
+    # 源车直接停在 x_close（它就是那堵墙），不再有「源车降速」这回事。
+    if close_as_event and lane_close_x is not None:
+        _xcE = float(lane_close_x)
+        _spanE = _xcE - 30.0            # 封闭车道可用段：[0, x_close-30)
+        _n_closed = max(1, int(round(_spanE / float(hw))))
+        ns = [_n_closed] + [int(round(L / _hw_side))] * (n_lanes - 1)
+        n_per_lane = ns[0]
+        N = int(sum(ns))
+        x_init, lane_init = build_initial(ns, L, n_lanes, seed)
+        # 封闭车道的车按 _spanE 重铺（不用整圈 pitch），旁道保持原样
+        _m0 = lane_init == 0
+        if _m0.any():
+            _pitch0 = _spanE / float(_m0.sum())
+            _ord = np.argsort(x_init[_m0])
+            _ids0 = np.where(_m0)[0][_ord]
+            for _j, _vid0 in enumerate(_ids0):
+                x_init[_vid0] = _pitch0 * _j
+    else:
+        ns = [int(round(L / float(hw)))] + [int(round(L / _hw_side))] * (n_lanes - 1)
+        n_per_lane = ns[0]
+        N = int(sum(ns))
+        x_init, lane_init = build_initial(ns, L, n_lanes, seed)
 
     # 🔴 初态必须严格落在一圈内：位置超过 L 会让「单调序 = 环上序」这个前提失效，
     # 车辆实际跨了两圈，环形前车逻辑会错乱（实测表现为假净距 −5867 / 真追尾 12044）。
@@ -118,13 +138,26 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
     shift = (L * 0.65 - x_init[0]) % L
     x_init = (x_init + shift) % L
 
+    # close_as_event：把源车钉在封道点（它就是墙），封闭车道按 x_close 对齐重铺
+    if close_as_event and lane_close_x is not None:
+        _xcE2 = float(lane_close_x)
+        x_init[0] = _xcE2
+        _m0b = lane_init == 0
+        _ids0b = np.where(_m0b)[0]
+        _ids0b = _ids0b[_ids0b != 0]
+        if len(_ids0b):
+            _pitch0b = (_xcE2 - 30.0) / float(len(_ids0b) + 1)
+            for _j, _vid0 in enumerate(_ids0b):
+                x_init[_vid0] = _xcE2 - _pitch0b * (_j + 1)
+
     # 自检：各车道沿环一圈的相邻间距必须全部等于该道自身的 pitch
-    for li in range(n_lanes):
-        xs = np.sort(x_init[lane_init == li])
-        gaps = np.diff(np.concatenate([xs, [xs[0] + L]]))
-        _pitch_i = L / ns[li]
-        if not np.allclose(gaps, _pitch_i, atol=1e-6):
-            raise AssertionError(f"车道{li} 初态间距不等于 pitch={_pitch_i:.3f}：{gaps[:5]}")
+    if not (close_as_event and lane_close_x is not None):
+        for li in range(n_lanes):
+            xs = np.sort(x_init[lane_init == li])
+            gaps = np.diff(np.concatenate([xs, [xs[0] + L]]))
+            _pitch_i = L / ns[li]
+            if not np.allclose(gaps, _pitch_i, atol=1e-6):
+                raise AssertionError(f"车道{li} 初态间距不等于 pitch={_pitch_i:.3f}：{gaps[:5]}")
 
     hook = None
     acc_hook = None
@@ -191,7 +224,7 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
         n_a=1,
         Tprime=1.0,
         seed=seed,
-        v_target=(V_TARGET_EVENT if src else None),
+        v_target=(0.0 if (src and close_as_event) else (V_TARGET_EVENT if src else None)),
         ramp=RAMP,
         warm=warm,
         observe=obs,
@@ -206,6 +239,9 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
         L_period=L,
         lane_close_x=lane_close_x,
         lane_close_n=lane_close_n,
+        # close_as_event：源车自己就是墙（位置 x_close、v=0），内核不必再加幽灵墙
+        wall_from_lane=(not close_as_event),
+        permanent_head=close_as_event,
         head_hold=hold,
         acc_hook=acc_hook,
         lc_trigger=lc_trigger,
