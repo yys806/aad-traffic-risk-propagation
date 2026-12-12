@@ -306,7 +306,12 @@ def _job(args):
             if _idx.size == 0:
                 print(f"  [Impulse] seed {seed}: 候选池为空 → 未施加")
             else:
-                _pick = int(_idx[_npi.argmin(_npi.abs(_d[_idx] - 600.0))] + 1)
+                # 2026-12-12 18:06 修订（1.6.3 §十一）：原规则「取最接近 600 m」在 10 个种子里
+                # 全选中同一辆车 287（初始车队确定性编号）→ 身份没有随机化。改为候选池内按
+                # 种子独立随机抽一辆；RNG 独立，不消耗主仿真随机流。
+                import random as _rnd_imp
+                _r_imp = _rnd_imp.Random(int(seed) * 1000 + 7)
+                _pick = int(_idx[_r_imp.randrange(int(_idx.size))] + 1)
                 spec["lc_plan"] = {_pick: 25.0}
                 _rec.update(applied=True, veh=_pick, dist=round(float(_d[_pick - 1]), 2),
                             lane_from=int(_lane[_K, _pick]))

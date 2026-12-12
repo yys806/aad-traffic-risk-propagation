@@ -48,7 +48,9 @@ def main() -> int:
               f"{imp[s]['lane_changes']:>9}{a0[s]['contact']+imp[s]['contact']:>5}")
 
     n = len(deltas)
+    vehs = [meta[s].get("veh") for s in sorted(imp) if meta.get(s, {}).get("applied")]
     print(f"\n有效配对 {n}；未施加 {unapplied or '无'}")
+    print(f"选中的车：{sorted(set(vehs))}（{len(set(vehs))} 辆不同 / {len(vehs)} 个种子）")
     if n >= 3:
         mu, sd = mean(deltas), stdev(deltas)
         se = sd / math.sqrt(n)
