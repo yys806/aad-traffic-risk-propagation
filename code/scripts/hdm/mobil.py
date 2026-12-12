@@ -424,3 +424,59 @@ def decide_step_lane_changes(
 def _decide_step_orig(**kw):
     """原逐车实现（AAD_FAST 回退用）。"""
     return decide_step_lane_changes(_no_fast=True, **kw)
+
+
+def incentive_only(
+    veh_id: int,
+    x: np.ndarray,
+    v: np.ndarray,
+    lane_index,
+    from_lane: int,
+    to_lane: int,
+    p: float = 0.2,
+    v0: float = 32.0,
+) -> float:
+    """只算 MOBIL 激励 `gain_self + p * gain_other`，**不做任何安全判定**。
+
+    2026-12-12 任务 1.6.9（Y3.1-C 方案一）：原 `decide_vehicle_lane_change`
+    在算激励之前会因安全判据提前 return，拿不到 incentive 数值。
+    本函数供「消息给激励加偏置」的控制器使用；安全闸仍由内核 lc_trigger 执行。
+    """
+    old_leader = lane_index.get_leader(veh_id, lane_id=from_lane)
+    old_follower = lane_index.get_follower(veh_id, lane_id=from_lane)
+    new_leader = lane_index.get_leader(veh_id, lane_id=to_lane)
+    new_follower = lane_index.get_follower(veh_id, lane_id=to_lane)
+
+    a_old_self = idm_accel_deterministic(
+        v[veh_id], x[veh_id],
+        None if old_leader is None else x[old_leader],
+        None if old_leader is None else v[old_leader], v0=v0)
+    a_new_self = idm_accel_deterministic(
+        v[veh_id], x[veh_id],
+        None if new_leader is None else x[new_leader],
+        None if new_leader is None else v[new_leader], v0=v0)
+    gain_self = a_new_self - a_old_self
+
+    if new_follower is not None:
+        a_old_nf = idm_accel_deterministic(
+            v[new_follower], x[new_follower],
+            None if new_leader is None else x[new_leader],
+            None if new_leader is None else v[new_leader], v0=v0)
+        a_new_nf = idm_accel_deterministic(
+            v[new_follower], x[new_follower], x[veh_id], v[veh_id], v0=v0)
+        gain_nf = a_new_nf - a_old_nf
+    else:
+        gain_nf = 0.0
+
+    if old_follower is not None:
+        a_old_of = idm_accel_deterministic(
+            v[old_follower], x[old_follower], x[veh_id], v[veh_id], v0=v0)
+        a_new_of = idm_accel_deterministic(
+            v[old_follower], x[old_follower],
+            None if old_leader is None else x[old_leader],
+            None if old_leader is None else v[old_leader], v0=v0)
+        gain_of = a_new_of - a_old_of
+    else:
+        gain_of = 0.0
+
+    return float(gain_self + p * (gain_nf + gain_of))

@@ -32,6 +32,7 @@ if HERE not in sys.path:
 
 import hdm_core_v3 as V3
 import controller_v7 as C
+import mobil as M  # Y3.1-C（1.6.9）：MOBIL 纯激励计算
 from aad_fast import FAST as _FAST
 
 
@@ -93,6 +94,12 @@ class ControllerHook:
                  x_src_true=None,
                  v2_control=False,
                  v2_no_brake=False,
+                 # Y3.1-C（任务 1.6.9）方案一：消息给「离开源道」方向的 MOBIL 激励加偏置。
+                 # 默认 0.0 = 关闭，走原 ETA≤20 s 路径，逐位不变。
+                 v2_mobil_bias=0.0,
+                 v2_bias_a_th=0.2,
+                 v2_bias_p=0.2,
+                 v2_bias_v0=32.0,
                  t_adv=20.0,
                  t_adv_sigma=0.0,
                  penetration=1.0,
@@ -126,6 +133,11 @@ class ControllerHook:
         # 到点才换道；换不了就按距离兜底减速。坐标真正进入决策。
         self.v2_control = bool(v2_control)
         self.v2_no_brake = bool(v2_no_brake)   # 2026-12-09：B1 臂用，关掉 ETA≤2s 兜底减速
+        # Y3.1-C（1.6.9）方案一：MOBIL 偏置项。0.0 = 关闭（默认，逐位不变）
+        self.v2_mobil_bias = float(v2_mobil_bias)
+        self.v2_bias_a_th = float(v2_bias_a_th)
+        self.v2_bias_p = float(v2_bias_p)
+        self.v2_bias_v0 = float(v2_bias_v0)
         self.t_adv = float(t_adv)        # 提前多少秒准备换道
         # 2026-12-11 任务 1.0.1（S10 决策异质性）：每车 ETA 阈值异质性。
         # t_adv_sigma=0 时 t_adv_vec=None，走原标量路径，且不消耗任何随机数
@@ -787,6 +799,26 @@ class ControllerHook:
                 # 现改为「先判兜底、再判换道」：ETA≤2 说明已来不及换道，应减速。
                 _tadv = (self.t_adv_vec[int(_vid)]
                          if self.t_adv_vec is not None else self.t_adv)
+                # Y3.1-C（1.6.9）方案一：把「ETA≤20 强制挂单」换成「MOBIL 激励 + 偏置 ≥ 阈值」
+                # v2_mobil_bias=0.0（默认）时 _want_lc 恒等于原条件，逐位不变。
+                _want_lc = bool(_eta <= _tadv)
+                if self.v2_mobil_bias > 0.0:
+                    _n_lanes = int(lane.max()) + 1
+                    _cur_l = int(lane[_vid])
+                    _best_inc = -1e9
+                    for _tgt_l in (_cur_l - 1, _cur_l + 1):
+                        if _tgt_l < 0 or _tgt_l >= _n_lanes:
+                            continue
+                        _inc = M.incentive_only(int(_vid), x, v, lane_index, _cur_l, _tgt_l,
+                                                p=self.v2_bias_p, v0=self.v2_bias_v0)
+                        if _inc > _best_inc:
+                            _best_inc = _inc
+                    _want_lc = (_best_inc + self.v2_mobil_bias) >= self.v2_bias_a_th
+                    # 激励不够则撤销尚未执行的挂单（已执行的归内核管理，不动）
+                    if (not _want_lc) and self.lc_out is not None \
+                            and int(_vid) in self.lc_out \
+                            and float(t) < float(self.lc_out[int(_vid)]):
+                        self.lc_out.pop(int(_vid), None)
                 if _eta <= 2.0 and int(_vid) not in self.v2_triggered and not self.v2_no_brake:
                     # 来不及换道：按距离兜底减速，但不超过阈值的 50%
                     # 2026-12-09 修复缺陷 7：原用 _m["v_src"]（消息生成时刻的源车瞬时速度
@@ -798,7 +830,7 @@ class ControllerHook:
                     self.v2_triggered.add(int(_vid))
                     self.v2_log.append(dict(t=float(t), vid=int(_vid), D=float(_D),
                                             a=float(_a), kind="fb"))
-                elif (_eta <= _tadv and self.lc_out is not None and int(_vid) not in self.v2_triggered
+                elif (_want_lc and self.lc_out is not None and int(_vid) not in self.v2_triggered
                       # 2026-12-11 修复：v2 路径原先没有 no_lc_permit 守卫，
                       # 导致「只减速不换道」臂会与 V2A1 逐位相同（假对照）。
                       and not self.no_lc_permit):

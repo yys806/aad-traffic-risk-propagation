@@ -115,6 +115,15 @@ ARMS = {
     "V2AdvS3": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 3.0}),
     "V2AdvS6": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 6.0}),
     "V2AdvS12": dict(run_arm="11b", hook_kw={"v2_control": True, "t_adv_sigma": 12.0}),
+    # Y3.1-C（1.6.9）方案一：消息给 MOBIL 激励加偏置，够阈值才挂单（不再 ETA≤20 强制）。
+    # 三个偏置档用于剂量校准：目标是换道总数接近主批（约 111）。
+    "V2Bias05": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 0.5}),
+    "V2Bias10": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 1.0}),
+    "V2Bias20": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 2.0}),
+    "V2Bias15": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 1.5}),
+    "V2Bias30": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 3.0}),
+    "V2Bias50": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 5.0}),
+    "V2Bias80": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 8.0}),
     # Aw：区内随机靶向。三家评审指出「下游错位」在构造上恒等于无消息（收信车全在
     # 目标区外、300 s 内绕不回），不成其为对照。改成在目标区（源车上游 400–1500 m）
     # 内随机抽与真靶向等量的车发同一条消息：收信车数量相同、换道都发生在目标区，
