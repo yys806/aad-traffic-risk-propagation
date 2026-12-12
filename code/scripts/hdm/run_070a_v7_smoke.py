@@ -100,6 +100,9 @@ class ControllerHook:
                  v2_bias_a_th=0.2,
                  v2_bias_p=0.2,
                  v2_bias_v0=32.0,
+                 # Y3.1-C 时刻匹配对照：True 时偏置臂也必须满足 ETA≤t_adv 才挂单，
+                 # 与强制臂同一时刻闸，只差「是否要求 MOBIL 激励」。默认 False。
+                 v2_bias_require_eta=False,
                  t_adv=20.0,
                  t_adv_sigma=0.0,
                  penetration=1.0,
@@ -138,6 +141,7 @@ class ControllerHook:
         self.v2_bias_a_th = float(v2_bias_a_th)
         self.v2_bias_p = float(v2_bias_p)
         self.v2_bias_v0 = float(v2_bias_v0)
+        self.v2_bias_require_eta = bool(v2_bias_require_eta)
         self.t_adv = float(t_adv)        # 提前多少秒准备换道
         # 2026-12-11 任务 1.0.1（S10 决策异质性）：每车 ETA 阈值异质性。
         # t_adv_sigma=0 时 t_adv_vec=None，走原标量路径，且不消耗任何随机数
@@ -814,6 +818,9 @@ class ControllerHook:
                         if _inc > _best_inc:
                             _best_inc = _inc
                     _want_lc = (_best_inc + self.v2_mobil_bias) >= self.v2_bias_a_th
+                    if self.v2_bias_require_eta:
+                        # 时刻匹配对照：必须同时满足强制臂的 ETA 闸
+                        _want_lc = _want_lc and bool(_eta <= _tadv)
                     # 激励不够则撤销尚未执行的挂单（已执行的归内核管理，不动）
                     if (not _want_lc) and self.lc_out is not None \
                             and int(_vid) in self.lc_out \

@@ -124,6 +124,14 @@ ARMS = {
     "V2Bias30": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 3.0}),
     "V2Bias50": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 5.0}),
     "V2Bias80": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 8.0}),
+    # Y3.1-C 时刻匹配对照：偏置臂也必须满足 ETA≤20 s（与强制臂同一时刻闸），
+    # 两臂只差「是否要求 MOBIL 激励」。三档偏置用于剂量校准。
+    "V2Bias30E": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 3.0,
+                                              "v2_bias_require_eta": True}),
+    "V2Bias50E": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 5.0,
+                                              "v2_bias_require_eta": True}),
+    "V2Bias80E": dict(run_arm="11b", hook_kw={"v2_control": True, "v2_mobil_bias": 8.0,
+                                              "v2_bias_require_eta": True}),
     # Aw：区内随机靶向。三家评审指出「下游错位」在构造上恒等于无消息（收信车全在
     # 目标区外、300 s 内绕不回），不成其为对照。改成在目标区（源车上游 400–1500 m）
     # 内随机抽与真靶向等量的车发同一条消息：收信车数量相同、换道都发生在目标区，
