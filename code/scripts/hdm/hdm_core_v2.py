@@ -20,9 +20,14 @@
 hdm_core.run 与 SUMO 桥接都只调用这三件，不得复制循环体。
 重构前后由 baseline_before_refactor.json 与逐元素 npz 比对证明不变。
 """
+import os
 import numpy as np
 
 # ---------------- 参数 ----------------
+_IDM_T_ENV = os.environ.get("AAD_IDM_T")
+_IDM_V0_ENV = os.environ.get("AAD_IDM_V0")
+
+
 class P:
     v0   = 32.0      # 期望车速 m/s
     T    = 1.5       # 期望时距 s
@@ -37,6 +42,16 @@ class P:
     na   = 1
     Tprime = 0.65    # 反应时间 s
     bmax = 9.0       # 制动上限（工程代表值 9.0，见 0.3.7）
+
+
+# Pd1 参数外推（任务 1.3.8）：仅在显式设置 AAD_IDM_T 时覆盖期望时距 T，
+# 未设置时保持 1.5 逐位不变。改 T 后**基线 A0 也会变**，必须重跑 A0，禁止复用旧 A0。
+if _IDM_T_ENV:
+    P.T = float(_IDM_T_ENV)
+# Pd1 替代路线（任务 1.3.9 §六）：改期望车速 v0 检验闭式外推。
+# 降 v0 让场景更拥堵（信号更强），不像改 T 会把场景打没。
+if _IDM_V0_ENV:
+    P.v0 = float(_IDM_V0_ENV)
 
 DRAC_THRESHOLD = 3.4
 DRAC_MIN_DURATION = 0.2

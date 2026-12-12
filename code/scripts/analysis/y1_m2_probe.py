@@ -110,14 +110,15 @@ def main():
     ap.add_argument("--dir", required=True)
     ap.add_argument("--seeds", default="240-259")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--arm", default="V2A1", help="处理臂文件名前缀")
     ap.add_argument("--base-dir", default=None,
                     help="A0 基线所在目录；缺省与 --dir 相同（对照臂不受处理影响时可复用）")
     a = ap.parse_args()
     lo, hi = a.seeds.split("-")
     seeds = list(range(int(lo), int(hi) + 1))
-    agg = {"A0": None, "V2A1": None}
+    agg = {"A0": None, a.arm: None}
     for s in seeds:
-        for arm in ("A0", "V2A1"):
+        for arm in ("A0", a.arm):
             src = a.dir if (arm != "A0" or a.base_dir is None) else a.base_dir
             p = os.path.join(src, f"{arm}_{s}.npz")
             if not os.path.exists(p):
@@ -133,7 +134,7 @@ def main():
                         agg[arm][k2] += v2
         print(f"  seed {s} 完成", flush=True)
 
-    A, B = summarise(agg["A0"]), summarise(agg["V2A1"])
+    A, B = summarise(agg["A0"]), summarise(agg[a.arm])
     print(f"\n=== 源道窗口统计（{len(seeds)} 种子）===")
     print(f"{'量':26s}{'A0':>12s}{'V2A1':>12s}{'比':>8s}")
     for k2, lab in (("n_frames", "车-帧（源道窗口内）"), ("mean_drac", "平均 DRAC"),
@@ -160,7 +161,7 @@ def main():
     sh = lambda x: f"{100*x/tot_d:.0f}%" if abs(tot_d) > 1e-6 else "—"
     print(f"来自「更多帧越阈」：{d_n:+.2f}（{sh(d_n)}）")
     print(f"来自「越阈更猛」  ：{d_e:+.2f}（{sh(d_e)}）")
-    json.dump(dict(A0=A, V2A1=B, decomp=dict(d_from_count=d_n, d_from_excess=d_e)),
+    json.dump(dict(A0=A, V2A1=B, arm=a.arm, decomp=dict(d_from_count=d_n, d_from_excess=d_e)),
               open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"\n写出 {a.out}")
 
