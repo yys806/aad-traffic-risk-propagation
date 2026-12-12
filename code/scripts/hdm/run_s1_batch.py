@@ -157,6 +157,11 @@ ARMS = {
     "Ar": dict(run_arm="10"),
     # ---- 控制器 v2（2026-12-07）：让消息内容真正进入决策 ----
     "V2A1": dict(run_arm="11b", hook_kw={"v2_control": True}),
+    # Y4.1-B 方案三探针（2026-12-12，任务 1.7.2）：源车**永久静止**（v_target=0、hold>观测窗），
+    # 用来先回答「永久封堵 vs 有限阻塞」——成本约 1/5，是封道实验的分流器。
+    # 必须配 --open-road（环道里每圈会再撞一次）。
+    "StopA0": dict(run_arm="10", v_queue=0.0, hold=400.0),
+    "StopMsg": dict(run_arm="11b", v_queue=0.0, hold=400.0, hook_kw={"v2_control": True}),
     # B1_nobrake（2026-12-09，原名 B1，因与第 56 行既有 B1 臂重名而改名）：
     # v2 但关掉 ETA≤2s 兜底减速。
     # **2026-12-10 12:27 更正**：0.6.8 审计时该分支因 if/elif 优先级永不执行（零 kind="fb"），
