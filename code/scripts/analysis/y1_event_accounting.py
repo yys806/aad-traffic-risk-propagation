@@ -66,9 +66,17 @@ def gap_to_leader(x, lane, i):
     return float((x[j] - x[i]) % L) - CAR_LEN
 
 
-def track(z, fid, k0, H_steps):
-    """跟踪一辆车在 [k0, k0+H] 的 gap / a / drac。"""
-    X, V, LN, D = z["x"], z["v"], z["lane"], z["drac"]
+def track(z, fid, k0, H_steps, arrays=None):
+    """跟踪一辆车在 [k0, k0+H] 的 gap / a / drac。
+
+    2026-12-12：npz 的**每次成员访问都会重新解压整个数组**（6000x709），
+    旧版在 events 循环里反复调用本函数 → 每个事件多解压 4 次全量数组，
+    20 个种子要跑 3 小时以上。现在由调用方预解压一次并传 arrays。
+    """
+    if arrays is not None:
+        X, V, LN, D = arrays
+    else:
+        X, V, LN, D = z["x"], z["v"], z["lane"], z["drac"]
     n = X.shape[0]
     k1 = min(k0 + H_steps, n - 1)
     gaps, accs, dracs, vels = [], [], [], []
@@ -112,6 +120,9 @@ def main():
             print(f"[跳过] seed {s} 文件不全")
             continue
         zt, za = np.load(pt), np.load(pa)
+        # 2026-12-12：npz 成员每次访问都重新解压，这里一次性取出（性能关键）
+        AT = (zt["x"], zt["v"], zt["lane"], zt["drac"])
+        AA = (za["x"], za["v"], za["lane"], za["drac"])
         ev = json.load(open(pe, encoding="utf-8"))
         if isinstance(ev, dict):
             ev = ev.get("lc_events") or ev.get("events") or []
@@ -122,19 +133,19 @@ def main():
             except Exception:
                 continue
             k0 = int(round(tl / DT))
-            if k0 < KS or k0 >= zt["x"].shape[0] - Hs - 2:
+            if k0 < KS or k0 >= AT[0].shape[0] - Hs - 2:
                 continue
-            xt = np.asarray(zt["x"][k0]); lt = np.asarray(zt["lane"][k0])
-            xa = np.asarray(za["x"][k0]); la = np.asarray(za["lane"][k0])
+            xt = np.asarray(AT[0][k0]); lt = np.asarray(AT[2][k0])
+            xa = np.asarray(AA[0][k0]); la = np.asarray(AA[2][k0])
             if int(lt[vid]) != fl:
                 continue
             f = follower_of(xt, lt, vid)
             if f < 0 or f == vid:
                 continue
-            T = track(zt, f, k0, Hs)
+            T = track(None, f, k0, Hs, arrays=AT)
             if T is None:
                 continue
-            A = track(za, f, k0, Hs)
+            A = track(None, f, k0, Hs, arrays=AA)
             if A is None:
                 continue
             m = min(T["n"], A["n"])
@@ -143,8 +154,8 @@ def main():
             a_t, a_a = T["a"][:m - 1], A["a"][:m - 1]
             d_t, d_a = T["drac"][:m], A["drac"][:m]
             # 截顶超额贡献
-            ex_t = np.minimum(np.maximum(d_t - DRAC_TH, 0.0), DRAC_CAP - DRAC_TH)
-            ex_a = np.minimum(np.maximum(d_a - DRAC_TH, 0.0), DRAC_CAP - DRAC_TH)
+            ex_t = np.minimum(np.maximum(d_t - DRAC_TH, 0.0), DRAC_CAP)
+            ex_a = np.minimum(np.maximum(d_a - DRAC_TH, 0.0), DRAC_CAP)
             # 时序：首次净距正跳（>1 m，相对对照）、首次额外加速（>0.3）、首次超阈
             dgap = g_t - g_a
             t_gap = first_time(dgap > 1.0, tt)

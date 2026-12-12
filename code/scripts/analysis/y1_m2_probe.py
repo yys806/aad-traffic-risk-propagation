@@ -43,11 +43,11 @@ def lane0_stats(path, ev_path=None):
         out["n_frames"] += int(idx.size)
         dr = drac[idx]
         out["s_drac"] += float(dr.sum())
-        out["edi"] += float(np.clip(dr - TH, 0.0, CAP - TH).sum()) * DT
+        out["edi"] += float(np.clip(dr - TH, 0.0, CAP).sum()) * DT
         thr = dr > TH
         out["n_th"] += int(thr.sum())
         if thr.any():
-            out["s_excess"] += float(np.clip(dr[thr] - TH, 0.0, CAP - TH).sum())
+            out["s_excess"] += float(np.clip(dr[thr] - TH, 0.0, CAP).sum())
         # 前车（同车道、紧前）——按车道排序后取 roll，避免逐车搜索
         gap = np.full(x.size, np.inf)
         dv_arr = np.full(x.size, np.nan)

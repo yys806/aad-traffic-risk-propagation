@@ -72,16 +72,25 @@ def main():
         Xt, Vt, Lt, Dt = zt["x"], zt["v"], zt["lane"], zt["drac"]
         Xa, Va, La, Da = za["x"], za["v"], za["lane"], za["drac"]
         anchor = float(Xt[KS, 0])
-        sr = dict(edi_a=0.0, edi_v=0.0, n_com=0, n_uni=0)
+        anchor_a = float(Xa[KS, 0])   # 2026-12-12：A0 自己的锚点（源车位置两臂应相同，仍独立取以防万一）
+        sr = dict(edi_a=0.0, edi_v=0.0, n_com=0, n_uni=0, n_it=0, n_ia=0)
         for k in range(KS, Xt.shape[0]):
             xt = np.asarray(Xt[k]); vt = np.asarray(Vt[k])
             lt = np.asarray(Lt[k]); dt_ = np.asarray(Dt[k])
             xa = np.asarray(Xa[k]); va = np.asarray(Va[k])
             la = np.asarray(La[k]); da = np.asarray(Da[k])
-            d = (anchor - xt[1:]) % L
-            inz = (d > D_LO) & (d <= D_HI)
-            it = np.where(inz & (lt[1:] == 0))[0] + 1
-            ia = np.where(inz & (la[1:] == 0))[0] + 1
+            # 2026-12-12 修：两臂各用自己的位置判「是否在目标区」。
+            # 旧写法 `d = (anchor - xt[1:]) % L; inz = ...` 之后把同一个 inz 也用来筛 A0，
+            # 等于「用治疗臂的窗口套住 A0 的同索引元素」——既不是 A0 的真实区内集合，
+            # 也让「共同覆盖 99.9%」成为脚本产物（真实上界 88.67%，见 1.4.9）。
+            dt_vec = (anchor - xt[1:]) % L
+            da_vec = (anchor_a - xa[1:]) % L
+            inz_t = (dt_vec > D_LO) & (dt_vec <= D_HI)
+            inz_a = (da_vec > D_LO) & (da_vec <= D_HI)
+            it = np.where(inz_t & (lt[1:] == 0))[0] + 1
+            ia = np.where(inz_a & (la[1:] == 0))[0] + 1
+            sr["n_it"] += int(it.size)
+            sr["n_ia"] += int(ia.size)
             if it.size == 0 or ia.size == 0:
                 continue
             com = np.intersect1d(it, ia, assume_unique=True)
@@ -97,15 +106,15 @@ def main():
                     acc[f"inv_{tag}"] += float((1.0 / (2.0 * g[II][ok])).sum())
                     acc[f"ndv_{tag}"] += int(ok.sum())
                 acc[f"n_th_{tag}"] += int((dr[II] > TH).sum())
-                acc[f"edi_{tag}"] += float(np.clip(dr[II] - TH, 0, CAP - TH).sum()) * DT
+                acc[f"edi_{tag}"] += float(np.clip(dr[II] - TH, 0, CAP).sum()) * DT
                 acc[f"n_{tag}"] += int(II.size)
             valid = (lida[com] >= 0) & (lidt[com] >= 0)
             acc["n_lead"] += int(valid.sum())
             acc["lead_changed"] += int((lida[com][valid] != lidt[com][valid]).sum())
             acc["n_com"] += int(com.size)
             acc["n_uni"] += int(np.union1d(it, ia).size)
-            sr["edi_a"] += float(np.clip(da[com] - TH, 0, CAP - TH).sum()) * DT
-            sr["edi_v"] += float(np.clip(dt_[com] - TH, 0, CAP - TH).sum()) * DT
+            sr["edi_a"] += float(np.clip(da[com] - TH, 0, CAP).sum()) * DT
+            sr["edi_v"] += float(np.clip(dt_[com] - TH, 0, CAP).sum()) * DT
             sr["n_com"] += int(com.size)
             sr["n_uni"] += int(it.size + ia.size - com.size)
         per_seed.append(sr)

@@ -29,7 +29,7 @@ import time
 import traceback
 from multiprocessing import Pool
 
-HDM = r"D:/shen/TJU/AAD/code/scripts/hdm"
+HDM = os.path.dirname(os.path.abspath(__file__))   # 2026-12-12：不再硬编码绝对路径
 if HDM not in sys.path:
     sys.path.insert(0, HDM)
 
@@ -42,6 +42,57 @@ BASE = dict(obs=300.0, warm=20.0, L=15000.0, hw=45.0, hw_side=80.0, hold=120.0,
             # 实测同种子 s240，ttc=4 → edi_far 143.029，ttc=8 → 192.180，差 25.6%。
             # 默认改为 8，与主批口径一致；要别的值必须显式传 --ttc-min。
             lc_ttc_min=8.0)
+
+
+def _num(x):
+    """转成 float；取不到或不可转就返回 None（JSON 里是 null，不破坏落账）。"""
+    try:
+        v = float(x)
+        return None if v != v else v      # NaN → None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _git_commit() -> str:
+    """当前代码版本（短 hash）。用于让每条结果自证是哪个内核版本跑出来的。"""
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5)
+        return (out.stdout or "").strip() or "unknown"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+class _Params(dict):
+    """参数快照的只读包装：取不到就返回 None，绝不因为记日志而让结果落不了账。"""
+    def __init__(self, **kw):
+        super().__init__(**kw)
+
+    def __getattr__(self, k):
+        return self.get(k)
+
+
+def _idm_snapshot():
+    """读取内核当前 IDM 参数（含环境变量通道生效后的值）。失败返回空 dict。"""
+    try:
+        from hdm_core_v2 import P as _PC
+        # 参数名以 hdm_core_v2.P 的实际属性为准（无 delta，有 Tprime/L/dt/bmax）
+        return _Params(v0=_num(getattr(_PC, "v0", None)),
+                       T=_num(getattr(_PC, "T", None)),
+                       s0=_num(getattr(_PC, "s0", None)),
+                       a=_num(getattr(_PC, "a", None)),
+                       b=_num(getattr(_PC, "b", None)),
+                       Tprime=_num(getattr(_PC, "Tprime", None)),
+                       bmax=_num(getattr(_PC, "bmax", None)),
+                       L=_num(getattr(_PC, "L", None)),
+                       dt=_num(getattr(_PC, "dt", None)))
+    except Exception:  # noqa: BLE001
+        return _Params()
+
+
+_P = _idm_snapshot()
 
 ARMS = {
     "A1": dict(run_arm="11b"),
@@ -408,13 +459,14 @@ def _job(args):
         try:
             with open(os.path.join(out_dir, f"{tag}_v2log.json"), "w", encoding="utf-8") as vf:
                 json.dump(res.get("v2_log") or [], vf, ensure_ascii=False, default=float)
-        except Exception:
-            pass
+        except Exception as _e1:  # noqa: BLE001
+            # 2026-12-12：事件日志是归因证据链的原料，写不出去必须显式告警（旧版静默 pass）
+            print(f"  [WARN] {tag}_v2log.json 写失败：{type(_e1).__name__}: {_e1}", flush=True)
         try:
             with open(os.path.join(out_dir, f"{tag}_events.json"), "w", encoding="utf-8") as ef:
                 json.dump(ev, ef, ensure_ascii=False, default=float)
-        except Exception:
-            pass
+        except Exception as _e2:  # noqa: BLE001
+            print(f"  [WARN] {tag}_events.json 写失败：{type(_e2).__name__}: {_e2}", flush=True)
         row = dict(arm=arm_name, seed=seed, run_arm=run_arm,
                    edi_far=out.get("edi_far"), edi_near=out.get("edi_near"),
                    edi_fixed_anchor=out.get("edi_fixed_anchor"),
@@ -426,8 +478,18 @@ def _job(args):
                    # 2026-12-10：记录配置，否则结果无法自证是哪个场景跑的
                    cfg=dict(hw=float(BASE["hw"]), hw_side=float(BASE["hw_side"]),
                             warm=float(BASE["warm"]), obs=float(BASE["obs"]),
+                            hold=float(BASE.get("hold", 0.0)),
                             lc_ttc_min=float(BASE["lc_ttc_min"]),
                             n_veh=int(np.asarray(res["hist_x"]).shape[1])),
+                   # 2026-12-12 审查整改：把「结果自证」补全——IDM 参数、环境开关、代码版本。
+                   # 没有这些字段，事后无法判断一批结果是哪个内核版本、哪套参数跑出来的。
+                   idm=dict(v0=_P.v0, T=_P.T, s0=_P.s0, a=_P.a, b=_P.b,
+                            Tprime=_P.Tprime, bmax=_P.bmax, L=_P.L, dt=_P.dt),
+                   env=dict(AAD_FAST=os.environ.get("AAD_FAST", ""),
+                            AAD_IDM_T=os.environ.get("AAD_IDM_T", ""),
+                            AAD_IDM_V0=os.environ.get("AAD_IDM_V0", ""),
+                            AAD_IDM_S0=os.environ.get("AAD_IDM_S0", "")),
+                   code=dict(commit=_git_commit(), python=sys.version.split()[0]),
                    secs=round(time.time() - t0, 1))
     except Exception as exc:  # noqa: BLE001
         row = dict(arm=arm_name, seed=seed, error=f"{type(exc).__name__}: {exc}",
@@ -449,7 +511,7 @@ def _parse_seeds(s):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)   # 2026-12-12：禁止前缀缩写，避免 --sd 之类被误认
     ap.add_argument("--seeds", required=True)
     ap.add_argument("--arms", default="A1,A0,Aw,Ap,B1,B0")
     ap.add_argument("--out", required=True)
@@ -483,6 +545,10 @@ def main():
         os.environ["AAD_PEN"] = str(args.penetration)
 
     seeds = _parse_seeds(args.seeds)
+    # 2026-12-12：重复种子会让同一配置覆盖写同名 npz，事后无法分辨。
+    _dup = sorted({x for x in seeds if seeds.count(x) > 1})
+    if _dup:
+        raise SystemExit(f"种子列表有重复：{_dup}（同一配置会覆盖写 npz，禁止）")
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
     bad = [a for a in arms if a not in ARMS]
     if bad:

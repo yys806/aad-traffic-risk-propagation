@@ -11,7 +11,7 @@
   Q3 它们的前车在换道臂里是否变了？（前车换成更慢的车 → Δv 大）
   Q4 它们到源车（堵点）的距离分布如何？
 
-口径：锚点 t=20 s 源车位置；窗口 (400,1500] m；EDI = dt·Σ clip(DRAC−3.4, 0, 2.2)。
+口径：锚点 t=20 s 源车位置；窗口 (400,1500] m；EDI = dt·Σ clip(DRAC−3.4, 0, 5.6)。
 """
 import argparse
 import os
@@ -56,6 +56,7 @@ def main():
         Xt, Vt, Lt, Dt = zt["x"], zt["v"], zt["lane"], zt["drac"]
         Xa, La, Da = za["x"], za["lane"], za["drac"]
         anchor = float(Xt[KS, 0])
+        anchor_a = float(Xa[KS, 0])   # 2026-12-12：A0 自己的锚点
         n_f, N = Xt.shape
         edi_t = np.zeros(N); edi_a = np.zeros(N)
         lc_t = np.zeros(N, dtype=bool)
@@ -66,24 +67,31 @@ def main():
         for k in range(KS, n_f):
             xt = np.asarray(Xt[k]); lt = np.asarray(Lt[k]); dt_ = np.asarray(Dt[k])
             xa = np.asarray(Xa[k]); la = np.asarray(La[k]); da = np.asarray(Da[k])
-            d = (anchor - xt[1:]) % L
-            inz = (d > D_LO) & (d <= D_HI)
-            idx = np.where(inz)[0] + 1
-            if idx.size == 0:
+            # 2026-12-12 修：两臂各用自己的位置判区内（旧版用治疗臂 inz 同时决定 A0 累计哪些车，
+            # 会漏掉「A0 在区内但 V2A1 不在」的车，导致逐车 ΔEDI 之和不闭合）。
+            d_t = (anchor - xt[1:]) % L
+            d_a = (anchor_a - xa[1:]) % L
+            idx_t = np.where((d_t > D_LO) & (d_t <= D_HI))[0] + 1
+            idx_a = np.where((d_a > D_LO) & (d_a <= D_HI))[0] + 1
+            if idx_t.size == 0 and idx_a.size == 0:
                 continue
-            edi_t[idx] += np.minimum(np.maximum(dt_[idx] - DRAC_TH, 0.0), CAP - DRAC_TH) * DT
-            edi_a[idx] += np.minimum(np.maximum(da[idx] - DRAC_TH, 0.0), CAP - DRAC_TH) * DT
-            in_win_cnt[idx] += 1
-            dist_sum[idx] += d[idx - 1]
-            lc_t[idx] |= (lt[idx] != lt[max(k - 1, 0)][idx]) if False else False
-            for i in idx:
+            if idx_t.size:
+                edi_t[idx_t] += np.minimum(np.maximum(dt_[idx_t] - DRAC_TH, 0.0), CAP) * DT
+                in_win_cnt[idx_t] += 1
+                dist_sum[idx_t] += d_t[idx_t - 1]
+            if idx_a.size:
+                edi_a[idx_a] += np.minimum(np.maximum(da[idx_a] - DRAC_TH, 0.0), CAP) * DT
+            for i in idx_t:
                 if k > KS and lt[i] != np.asarray(Lt[k - 1])[i]:
                     lc_t[i] = True
+            for i in idx_a:
                 if k > KS and la[i] != np.asarray(La[k - 1])[i]:
                     lc_a[i] = True
-                if k > KS:
-                    jt = leader_idx(xt, lt, i)
-                    ja = leader_idx(xa, la, i)
+            if k > KS:
+                prev_t = np.asarray(Lt[k - 1]); prev_a = np.asarray(La[k - 1])
+                for i in np.union1d(idx_t, idx_a):
+                    jt = leader_idx(xt, lt, i) if lt[i] == prev_t[i] else -1
+                    ja = leader_idx(xa, la, i) if la[i] == prev_a[i] else -1
                     if jt >= 0 and ja >= 0 and jt != ja:
                         lead_changed[i] = True
         d_edi = edi_t - edi_a

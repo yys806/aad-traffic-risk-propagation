@@ -49,7 +49,10 @@ def leader_arrays(x, v, lane):
     same[:, :-1] = ls[:, 1:] == ls[:, :-1]
     same[:, -1] = ls[:, 0] == ls[:, -1]
     gap = np.where(same, gap, np.inf)
-    dvv = np.where(same, v - nxt_v, 0.0)
+    # 2026-12-12 修：dvv 必须用**排序后**的速度相减。
+    # 旧写法 `v - nxt_v` 是「未排序的本车速度 − 已排序的前车速度」，
+    # 只要该车的排序位置与原始索引不同就会错配车对。
+    dvv = np.where(same, vs - nxt_v, 0.0)
 
     g = np.empty_like(gap)
     d = np.empty_like(dvv)
