@@ -114,8 +114,19 @@ def main():
     ap.add_argument("--base-dir", default=None,
                     help="A0 基线所在目录；缺省与 --dir 相同（对照臂不受处理影响时可复用）")
     a = ap.parse_args()
-    lo, hi = a.seeds.split("-")
-    seeds = list(range(int(lo), int(hi) + 1))
+    # 2026-12-12：支持 "240-259" 与 "240-241,243-259"。
+    # 排除碰撞种子（contact>0）时必需——探针原先只认连续区间，没法剔种子。
+    seeds = []
+    for _part in a.seeds.split(","):
+        _p = _part.strip()
+        if not _p:
+            continue
+        if "-" in _p:
+            _lo, _hi = _p.split("-")
+            seeds.extend(range(int(_lo), int(_hi) + 1))
+        else:
+            seeds.append(int(_p))
+    seeds = sorted(set(seeds))
     agg = {"A0": None, a.arm: None}
     for s in seeds:
         for arm in ("A0", a.arm):
