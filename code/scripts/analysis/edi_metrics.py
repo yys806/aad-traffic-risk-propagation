@@ -24,7 +24,8 @@ from __future__ import annotations
 import numpy as np
 
 DRAC_TH = 3.4      # 触发阈值（m/s^2）
-DRAC_CAP = 5.6     # 原始 DRAC 上限；**超额截顶 = DRAC_CAP - DRAC_TH = 2.2**
+DRAC_CAP = 5.6     # **超额**上限（不是原始 DRAC 上限）。超额 = DRAC - DRAC_TH，截在 [0, 5.6]；
+                   # 因此原始 DRAC 在 3.4 + 5.6 = 9.0 处饱和。与 DRAC_TH 的差 2.2 是另一回事，别混。
 DT = 0.05
 
 
