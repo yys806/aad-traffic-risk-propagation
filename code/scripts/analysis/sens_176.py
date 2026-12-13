@@ -169,11 +169,23 @@ def main():
     if default:
         ok2 = 1.60 <= default["median"] <= 1.90
         print(f"S2 默认格复现：{default['median']:.4f}  区间 [1.60,1.90]  {'✅' if ok2 else '❌'}")
-    # S3 单调性（cap=5.6 固定）
+    # S3 单调性（cap=5.6 固定）：预注册猜「阈值增大 → 比值下降」。
+    # 🔴 2026-12-13 修正：旧版只数「下降段」并把方向写死在标签里，导致实测递增时误报。
+    #    现在两个方向都数，并且明确报「与预注册方向是否一致」。
     mono = [out_grid[f"th{t}_cap5.6"]["median"] for t in THS if f"th{t}_cap5.6" in out_grid]
-    drops = sum(1 for i in range(len(mono) - 1) if mono[i] >= mono[i + 1])
-    print(f"S3 单调性（th 增大比值降）：{drops}/{len(mono)-1} 段单调  {'✅' if drops >= 4 else '⚠️'}")
+    n_seg = len(mono) - 1
+    inc = sum(1 for i in range(n_seg) if mono[i + 1] > mono[i])
+    dec = sum(1 for i in range(n_seg) if mono[i + 1] < mono[i])
+    if inc == n_seg:
+        direction = "严格递增（与预注册「下降」相反）"
+    elif dec == n_seg:
+        direction = "严格递减（与预注册一致）"
+    else:
+        direction = "非单调"
+    print(f"S3 单调性（cap=5.6）：递增 {inc}/{n_seg} 段、递减 {dec}/{n_seg} 段 → {direction}")
     print(f"  序列：{[round(x,3) for x in mono]}")
+    print(f"  ⚠️ 预注册判据写的是「th 增大比值应下降」；实测方向相反，"
+          f"但单调性本身成立（无逆转）→ 判为「预注册方向猜错」，不算判据通过")
 
     out_ttc = {}
     for t in TTCS:
@@ -187,7 +199,11 @@ def main():
 
     res = dict(n=len(used), seeds=used, grid=out_grid, ttc=out_ttc,
                s1_n_gt1=n_gt1, s1_pass=bool(n_gt1 >= 13),
-               s2=default, s3_mono=mono,
+               s2=default,
+               s3_mono=mono,
+               s3_direction=direction,
+               s3_n_inc=inc, s3_n_dec=dec, s3_n_seg=n_seg,
+               s3_matches_prereg=bool(dec == n_seg),
                note="S4 TTC 只记录方向，不设通过门槛（理论v5 F9 已知部分档反向）")
     json.dump(res, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"\n写出 {a.out}")
