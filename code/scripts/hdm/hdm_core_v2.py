@@ -26,6 +26,7 @@ import numpy as np
 # ---------------- 参数 ----------------
 _IDM_T_ENV = os.environ.get("AAD_IDM_T")
 _IDM_V0_ENV = os.environ.get("AAD_IDM_V0")
+_IDM_S0_ENV = os.environ.get("AAD_IDM_S0")
 
 
 class P:
@@ -52,6 +53,11 @@ if _IDM_T_ENV:
 # 降 v0 让场景更拥堵（信号更强），不像改 T 会把场景打没。
 if _IDM_V0_ENV:
     P.v0 = float(_IDM_V0_ENV)
+
+# s0_eff 探针（任务 1.9.8）：仅在显式设置 AAD_IDM_S0 时覆盖最小净距 s0，
+# 未设置时保持 2.0 逐位不变。改 s0 后基线 A0 也会变，必须重跑 A0，禁止复用旧 A0。
+if _IDM_S0_ENV:
+    P.s0 = float(_IDM_S0_ENV)
 
 DRAC_THRESHOLD = 3.4
 DRAC_MIN_DURATION = 0.2
