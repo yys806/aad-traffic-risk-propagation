@@ -10,6 +10,7 @@
 """
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,12 @@ R_MSG = 1500.0   # 消息接收半径（米）：2026-12-07 与目标区 400-150
 WARM = 20.0
 RAMP = 6.0
 V_TARGET_EVENT = 3.0
+
+# 反应延迟消融（任务 2.1.1，2026-12-14）：仅在显式设置 AAD_IDM_TPRIME 时
+# 覆盖本文件里写死的 Tprime=1.0，未设置时保持 1.0 逐位不变。
+# 用途：测 EDI=94.60 里有多少来自这 1 秒反应延迟（R-H 红线要求区分 HDM 与纯 IDM）。
+_TPRIME_OVERRIDE = os.environ.get("AAD_IDM_TPRIME")
+TPRIME = float(_TPRIME_OVERRIDE) if _TPRIME_OVERRIDE else 1.0
 
 
 def build_initial(ns, L, n_lanes, seed):
@@ -222,7 +229,7 @@ def run_one(arm, seed, obs=140.0, warm=20.0, L=6000.0, hw=45.0, n_lanes=3, hold=
         N=N,
         hw=hw,
         n_a=1,
-        Tprime=1.0,
+        Tprime=TPRIME,
         seed=seed,
         v_target=(0.0 if (src and close_as_event) else (V_TARGET_EVENT if src else None)),
         ramp=RAMP,
