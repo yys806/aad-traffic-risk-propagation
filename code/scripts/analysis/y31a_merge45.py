@@ -6,6 +6,10 @@ A0 来源：240–259 用本批账；260–284 用 1.5.0 确认批归档账（�
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import json
 import os
@@ -24,10 +28,10 @@ def rows(path):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--batch1", default=r"D:/hermes-yan/projects/AAD/results/batchlogs/y3_1a_hw45_240-259.jsonl")
-    ap.add_argument("--a0b", default=r"D:/hermes-yan/projects/AAD/results/batchlogs/confirm_260-299_A0.jsonl")
-    ap.add_argument("--batch2", default=r"D:/hermes-yan/tmp/cache/y31a_ext/batch.jsonl")
-    ap.add_argument("--out", default=r"D:/hermes-yan/projects/AAD/results/y3_1a_decel_45pairs.json")
+    ap.add_argument("--batch1", default=str(_repo / "code/outputs/migrated/batchlogs/y3_1a_hw45_240-259.jsonl"))
+    ap.add_argument("--a0b", default=str(_repo / "code/outputs/migrated/batchlogs/confirm_260-299_A0.jsonl"))
+    ap.add_argument("--batch2", default=str(_repo / "code/outputs/migrated/batchlogs/y3_1a_hw45ext_260-284.jsonl"))
+    ap.add_argument("--out", default=str(_repo / "code/outputs/replay/y3_1a_decel_45pairs.json"))
     a = ap.parse_args()
 
     r1 = rows(a.batch1)

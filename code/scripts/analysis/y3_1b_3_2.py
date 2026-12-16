@@ -11,6 +11,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import json
 import os
@@ -70,9 +74,9 @@ def summarize(tag, pr, rng, baseline):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"D:/hermes-yan/tmp/cache/y3_run")
-    ap.add_argument("--a0", default=r"D:/hermes-yan/projects/AAD/results/batchlogs/y3_1a_hw45_240-259.jsonl")
-    ap.add_argument("--out", default=r"D:/hermes-yan/projects/AAD/results/y3_1b_3_2.json")
+    ap.add_argument("--dir", default=str(_repo / "code/outputs/replay/y3_run"))
+    ap.add_argument("--a0", default=str(_repo / "code/outputs/migrated/batchlogs/y3_1a_hw45_240-259.jsonl"))
+    ap.add_argument("--out", default=str(_repo / "code/outputs/replay/y3_1b_3_2.json"))
     a = ap.parse_args()
     rng = np.random.default_rng(SEED)
 

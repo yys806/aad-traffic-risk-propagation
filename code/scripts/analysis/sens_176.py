@@ -11,8 +11,8 @@ TTC 对照：TTC < {1.0, 1.5, 2.0} s 的车-帧积分（同车道最近前车、
 比值 = EDI_V2A1 / EDI_A0，逐种子配对，报中位 + bootstrap 95% CI。
 
 用法：
-  python sens_176.py --dir D:/hermes-yan/tmp/cache/sens176 --seeds 240-259 \
-      --out D:/hermes-yan/projects/AAD/results/sens_1.7.6.json
+  python sens_176.py --dir code/outputs/replay/sens176 --seeds 240-259 \
+      --out code/outputs/replay/sens_1.7.6.json
 """
 from __future__ import annotations
 

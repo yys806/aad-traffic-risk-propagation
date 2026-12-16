@@ -9,9 +9,13 @@
   · 判据：CI 宽 ≤2.0 m；相邻档符号变化 ≤1 次；每档有效配对 ≥15
 
 用法：
-  python crossing_dense.py --dir D:/hermes-yan/tmp/cache/pd1b --out results/y2_2c.json
+  python crossing_dense.py --dir code/outputs/replay/pd1b --out results/y2_2c.json
 """
 from __future__ import annotations
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 
 import argparse
 import json
@@ -78,8 +82,8 @@ def sign_changes(r: np.ndarray) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"D:/hermes-yan/tmp/cache/pd1b")
-    ap.add_argument("--out", default=r"D:/hermes-yan/projects/AAD/results/y2_2c_crossing.json")
+    ap.add_argument("--dir", default=str(_repo / "code/outputs/replay/pd1b"))
+    ap.add_argument("--out", default=str(_repo / "code/outputs/replay/y2_2c_crossing.json"))
     a = ap.parse_args()
 
     tables = {hw: load(a.dir, hw) for hw in HWS}

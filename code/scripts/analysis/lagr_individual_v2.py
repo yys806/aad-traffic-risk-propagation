@@ -14,6 +14,10 @@
 
 用法：python lagr_individual_v2.py [数据目录]
 """
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json
 import os
 import sys
@@ -26,8 +30,8 @@ K0 = int(round(20.0 / DT))
 ZONE = (400.0, 1500.0)
 EQ_TOL = 5.0
 
-BASE = sys.argv[1] if len(sys.argv) > 1 else r"D:/hermes-yan/tmp/cache/aad-stage1-agent/v2fixed_batch"
-OUT = r"D:/hermes-yan/projects/AAD/results/lagr_v2_20261210.json"
+BASE = sys.argv[1] if len(sys.argv) > 1 else str(_repo / "code/outputs/replay/aad-stage1-agent/v2fixed_batch")
+OUT = str(_repo / "code/outputs/replay/lagr_v2_20261210.json")
 
 
 def load(base, seed, arm):

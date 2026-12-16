@@ -4,7 +4,7 @@
 set -u
 cd /d/shen/TJU/AAD/code/scripts/hdm || exit 1
 PY=/d/miniconda/python.exe
-OUT=/d/hermes-yan/cache/aad-verify-1202
+OUT=/d/shen/TJU/AAD/code/outputs/replay/aad-verify-1202
 mkdir -p "$OUT"
 $PY verify_run.py 203 210 > "$OUT/run_a.log" 2>&1 &
 $PY verify_run.py 211 218 > "$OUT/run_b.log" 2>&1 &

@@ -16,6 +16,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import json
 import os
 import statistics
@@ -87,7 +91,7 @@ def origin_of(d10, t0, vids):
 
 
 def main() -> int:
-    D = sys.argv[1] if len(sys.argv) > 1 else r"D:/hermes-yan/cache/aad-verify-1202"
+    D = sys.argv[1] if len(sys.argv) > 1 else str(_repo / "code/outputs/replay/aad-verify-1202")
     seeds = range(203, 235)
     rows = []
     for s in seeds:

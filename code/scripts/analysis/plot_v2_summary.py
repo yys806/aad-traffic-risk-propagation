@@ -5,6 +5,10 @@
 数据源：tmp/cache/aad-stage1-agent 下 v2smoke / v2rep / v2var / v2conf / v2dose / v2oracle
 输出：projects/AAD/results/figs-v2/
 """
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json
 import os
 import numpy as np
@@ -15,8 +19,8 @@ import matplotlib.pyplot as plt
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-BASE = r"D:/hermes-yan/tmp/cache/aad-stage1-agent"
-OUT = r"D:/hermes-yan/projects/AAD/results/figs-v2"
+BASE = str(_repo / "code/outputs/replay/aad-stage1-agent")
+OUT = str(_repo / "code/outputs/replay/figs-v2")
 os.makedirs(OUT, exist_ok=True)
 
 

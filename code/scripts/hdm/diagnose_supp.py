@@ -10,6 +10,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import json
 import os
 import statistics
@@ -42,7 +46,7 @@ def t0_of(d):
 
 
 def main() -> int:
-    D = sys.argv[1] if len(sys.argv) > 1 else r"D:/hermes-yan/cache/aad-verify-1202"
+    D = sys.argv[1] if len(sys.argv) > 1 else str(_repo / "code/outputs/replay/aad-verify-1202")
     origin_cnt = {f"{a}-{b}": 0 for a, b in ORIGIN_BINS}
     role = {"changed_6s": 0.0, "steady": 0.0}
     role_cnt = {"changed_6s": 0, "steady": 0}

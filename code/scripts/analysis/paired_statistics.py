@@ -21,6 +21,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import json
 import math
@@ -196,7 +200,7 @@ def format_report(r: dict) -> str:
 # ---------------------------------------------------------------- 自测
 
 def _selftest() -> int:
-    path = r"D:/hermes-yan/projects/AAD/results/batchlogs/final_accept20.jsonl"
+    path = str(_repo / "code/outputs/migrated/batchlogs/final_accept20.jsonl")
     pairs = load_pairs(path)
     r = estimate(pairs)
     print(format_report(r))

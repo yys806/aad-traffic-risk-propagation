@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """0.2.5 验证：① 默认关闭时与既有数据逐位一致；② 随机靶向真的改变行为。"""
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import sys, os, json
 sys.path.insert(0, r"D:/shen/TJU/AAD/code/scripts/hdm")
 import numpy as np
@@ -16,8 +20,8 @@ C.ControllerConfig = P
 C.ControllerV7.apply_safety = lambda self, vid, control, lead=None: C.SafetyResult(
     u_safe=float(control.u_cmd), status="OK", avoidable=True, min_predicted_gap=float("nan"), reason=None)
 MP = MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
-BASE = r"D:/hermes-yan/cache/aad-stage1-1201/base16"
-OUT = r"D:/hermes-yan/cache/aad-attrib-1202"
+BASE = str(_repo / "dataset/runs/aad-stage1-1201/base16")
+OUT = str(_repo / "code/outputs/replay/aad-attrib-1202")
 os.makedirs(OUT, exist_ok=True)
 
 def run(seed, offset=0.0, rand=False):

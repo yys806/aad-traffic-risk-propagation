@@ -4,7 +4,7 @@
 # 2 种子 × 2 密度 × 2 强度 = 8 格，每格一对（无事件 + 事件）
 
 set -u
-PY=/d/hermes-yan/envs/aad/Scripts/python.exe
+PY="${AAD_PYTHON:-python}"
 cd /d/shen/TJU/AAD || exit 1
 BASE=code/outputs/analysis/P2_batch_v2
 mkdir -p "$BASE"

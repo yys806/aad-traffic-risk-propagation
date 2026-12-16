@@ -1,4 +1,8 @@
 """端到端指纹：跑一次仿真，输出所有运动学数组的 sha256，用于优化前后逐位对比。"""
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import hashlib
 import json
 import sys
@@ -29,7 +33,7 @@ for key in ("hist_x", "hist_v", "hist_a", "hist_lane", "min_gap", "max_drac"):
     }
 fp["summary"] = {k: out[k] for k in ("min_gap", "max_drac", "contact_frames", "edi") if k in out}
 
-p = Path(f"D:/hermes-yan/cache/aad-073/fp_{tag}.json")
+p = Path(str(_repo / f"code/outputs/replay/aad-073/fp_{tag}.json"))
 p.write_text(json.dumps(fp, ensure_ascii=False, indent=1), encoding="utf-8")
 for k, v in fp.items():
     if isinstance(v, dict) and "sha256" in v:

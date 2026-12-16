@@ -19,6 +19,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import json
 import os
@@ -148,7 +152,7 @@ def boot_ci_median(vals, B=BOOT_B, seed=BOOT_SEED):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"D:/hermes-yan/cache/aad-verify-1202")
+    ap.add_argument("--dir", default=str(_repo / "code/outputs/replay/aad-verify-1202"))
     a = ap.parse_args()
     D = a.dir
 

@@ -84,7 +84,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--seeds", default="240-241")
-    ap.add_argument("--control", default="D:/hermes-yan/projects/AAD/results/ledger_1.8.1.json")
+    ap.add_argument("--control", default="code/outputs/replay/ledger_1.8.1.json")
     a = ap.parse_args()
     lo, hi = a.seeds.split("-")
     seeds = list(range(int(lo), int(hi) + 1))

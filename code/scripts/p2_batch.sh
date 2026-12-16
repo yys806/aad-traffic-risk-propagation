@@ -6,7 +6,7 @@
 # 换来的是逻辑简单、不会因为复用文件而串数据。8 格约 20 分钟。
 
 set -u
-PY=/d/hermes-yan/envs/aad/Scripts/python.exe
+PY="${AAD_PYTHON:-python}"
 cd /d/shen/TJU/AAD || exit 1
 mkdir -p code/outputs/analysis/P2_batch
 LOG=code/outputs/analysis/P2_batch/batch.log

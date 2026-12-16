@@ -17,7 +17,7 @@
    方向成立可加分；方向不成立不能直接判自研内核的结论错。
 
 用法：
-  python sumo_probe_177.py --out D:/hermes-yan/projects/AAD/results/sumo_probe_1.7.7.json \
+  python sumo_probe_177.py --out code/outputs/replay/sumo_probe_1.7.7.json \
       --seeds 1001-1005 --hw 45 60
 """
 from __future__ import annotations

@@ -7,6 +7,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import glob
 import json
@@ -20,8 +24,8 @@ T80 = {8: 0.889, 9: 0.883, 10: 0.879, 11: 0.876, 12: 0.873}    # t_{0.80, df}
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"D:/hermes-yan/tmp/cache/y23a_pilot")
-    ap.add_argument("--out", default=r"D:/hermes-yan/projects/AAD/results/y2_3a_pilot.json")
+    ap.add_argument("--dir", default=str(_repo / "code/outputs/replay/y23a_pilot"))
+    ap.add_argument("--out", default=str(_repo / "code/outputs/replay/y2_3a_pilot.json"))
     a = ap.parse_args()
 
     rows = [json.loads(l) for l in open(os.path.join(a.dir, "batch.jsonl"), encoding="utf-8") if l.strip()]

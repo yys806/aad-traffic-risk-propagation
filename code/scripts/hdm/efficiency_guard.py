@@ -10,6 +10,10 @@
 用法：python efficiency_guard.py [数据目录]
 """
 from __future__ import annotations
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json, os, statistics, sys
 import numpy as np
 
@@ -100,7 +104,7 @@ def wavefront(d, t0, section, mode="src_lane"):
     return None
 
 def main():
-    D = sys.argv[1] if len(sys.argv) > 1 else r"D:/hermes-yan/cache/aad-verify-1202"
+    D = sys.argv[1] if len(sys.argv) > 1 else str(_repo / "code/outputs/replay/aad-verify-1202")
     seeds = [s for s in range(203, 235) if load(D, s, "10") is not None]
     rows = []
     for s in seeds:

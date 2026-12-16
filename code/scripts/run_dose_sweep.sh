@@ -8,7 +8,7 @@
 # Baseline (scale=1.0): peak HIGH = 1.2 s, sham = 0.43 s.
 set -u
 cd /d/shen/TJU/AAD || exit 1
-PY=D:/hermes-yan/envs/aad/Scripts/python.exe
+PY="${AAD_PYTHON:-python}"
 OUT=code/outputs/analysis/stage1_path3_dose_sweep_20261117
 
 rm -rf "$OUT"

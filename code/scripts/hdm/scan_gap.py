@@ -11,6 +11,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import json
 import os
 import sys
@@ -39,8 +43,8 @@ C.ControllerV7.apply_safety = lambda self, vid, control, lead=None: C.SafetyResu
 
 MP = MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
 L = 6000.0
-OUT = r"D:/hermes-yan/cache/aad-gap-1202"
-BASE = r"D:/hermes-yan/cache/aad-stage1-1201/base16"
+OUT = str(_repo / "code/outputs/replay/aad-gap-1202")
+BASE = str(_repo / "dataset/runs/aad-stage1-1201/base16")
 os.makedirs(OUT, exist_ok=True)
 
 

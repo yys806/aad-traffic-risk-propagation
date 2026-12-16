@@ -6,6 +6,10 @@
 """
 from __future__ import annotations
 
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
+
 import argparse
 import json
 import math
@@ -38,8 +42,8 @@ def boot_ci(vals, rng, nboot=NBOOT):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default=r"D:/hermes-yan/tmp/cache/y31a_run")
-    ap.add_argument("--out", default=r"D:/hermes-yan/projects/AAD/results/y3_1a_decel.json")
+    ap.add_argument("--dir", default=str(_repo / "code/outputs/replay/y31a_run"))
+    ap.add_argument("--out", default=str(_repo / "code/outputs/replay/y3_1a_decel.json"))
     a = ap.parse_args()
 
     rng = np.random.default_rng(BOOT_SEED)

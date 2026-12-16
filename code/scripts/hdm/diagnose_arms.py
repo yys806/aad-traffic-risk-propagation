@@ -3,6 +3,10 @@
 """0.2.5 诊断：四臂同表（A 无消息 / B 真实 0-1000 / Bout 区外确定 1500-2500 / D 区外随机）
 用法：python diagnose_arms.py <arm> <s0> <s1>
 """
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import sys, os, json, time
 sys.path.insert(0, r"D:/shen/TJU/AAD/code/scripts/hdm")
 import numpy as np
@@ -16,7 +20,7 @@ class P(_o):
 C.ControllerConfig=P
 C.ControllerV7.apply_safety=lambda self,vid,control,lead=None: C.SafetyResult(u_safe=float(control.u_cmd),status="OK",avoidable=True,min_predicted_gap=float("nan"),reason=None)
 MP=MobilParams(a_th=0.2,min_gap_safe=30.0,b_safe=0.01,ttc_min_lc=4.0)
-OUT=r"D:/hermes-yan/cache/aad-attrib-1202"
+OUT=str(_repo / "code/outputs/replay/aad-attrib-1202")
 kw=dict(obs=140.0,L=6000.0,hw=45.0,hw_side=80.0,hold=600.0,lane_change=True,lc_skip_mobil=False,mobil_params=MP)
 
 arm, s0, s1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])

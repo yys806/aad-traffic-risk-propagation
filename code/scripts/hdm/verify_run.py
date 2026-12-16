@@ -10,6 +10,10 @@
 用法：python stage1_unified.py <start> <end>
 产物：cache/aad-stage1-1201/s<seed>_<arm>.npz（x/v/lane/lca 逐帧）+ stage1.jsonl（标量）
 """
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json
 import os
 import sys
@@ -38,7 +42,7 @@ C.ControllerV7.apply_safety = lambda self, vid, control, lead=None: C.SafetyResu
 
 MP = MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
 L = 6000.0
-OUTDIR = r"D:/hermes-yan/cache/aad-verify-1202"
+OUTDIR = str(_repo / "code/outputs/replay/aad-verify-1202")
 JSONL = os.path.join(OUTDIR, "verify.jsonl")
 os.makedirs(OUTDIR, exist_ok=True)
 

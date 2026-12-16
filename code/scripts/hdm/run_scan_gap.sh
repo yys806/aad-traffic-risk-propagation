@@ -3,7 +3,7 @@
 set -u
 cd /d/shen/TJU/AAD/code/scripts/hdm || exit 1
 PY=/d/miniconda/python.exe
-OUT=/d/hermes-yan/cache/aad-gap-1202
+OUT=/d/shen/TJU/AAD/code/outputs/replay/aad-gap-1202
 mkdir -p "$OUT"
 $PY scan_gap.py 30 4 171 176 > "$OUT/s30_t4.log" 2>&1 &
 $PY scan_gap.py 35 4 171 176 > "$OUT/s35_t4.log" 2>&1 &

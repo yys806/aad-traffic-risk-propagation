@@ -10,6 +10,10 @@
 
 数据源：v2s1（240–259）与 v2s2（321–340），只取 A0 与 V2A1。
 """
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json
 import os
 import sys
@@ -18,8 +22,8 @@ import numpy as np
 sys.path.insert(0, r"D:/shen/TJU/AAD/dataset/runs/aad-tonight-1202")
 from analyze_tonight import ZONE, K0, L, DT, excess  # noqa: E402
 
-BASES = [r"D:/hermes-yan/tmp/cache/aad-stage1-agent/v2fixed_batch"]
-OUT = r"D:/hermes-yan/tmp/cache/aad-stage1-agent/s3_equal_exposure_fixed.json"
+BASES = [str(_repo / "code/outputs/replay/aad-stage1-agent/v2fixed_batch")]
+OUT = str(_repo / "code/outputs/replay/aad-stage1-agent/s3_equal_exposure_fixed.json")
 
 
 def load(base, seed, arm):

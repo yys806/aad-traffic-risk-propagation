@@ -4,6 +4,10 @@
 用法：python scan_rate.py anchor | <window> <max> <s0> <s1>
 """
 from __future__ import annotations
+
+from pathlib import Path as _RepoPath
+_repo = _RepoPath(__file__).resolve().parents[3]
+
 import json, os, sys, time
 sys.path.insert(0, r"D:/shen/TJU/AAD/code/scripts/hdm")
 import numpy as np  # noqa: E402
@@ -20,8 +24,8 @@ C.ControllerV7.apply_safety = lambda self, vid, control, lead=None: C.SafetyResu
     u_safe=float(control.u_cmd), status="OK", avoidable=True, min_predicted_gap=float("nan"), reason=None)
 MP = MobilParams(a_th=0.2, min_gap_safe=30.0, b_safe=0.01, ttc_min_lc=4.0)
 L = 6000.0
-OUT = r"D:/hermes-yan/cache/aad-rate-1202"
-BASE = r"D:/hermes-yan/cache/aad-stage1-1201/base16"
+OUT = str(_repo / "code/outputs/replay/aad-rate-1202")
+BASE = str(_repo / "dataset/runs/aad-stage1-1201/base16")
 os.makedirs(OUT, exist_ok=True)
 
 def run(win, mx, seed, dump=None):
