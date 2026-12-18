@@ -689,6 +689,7 @@ def run(
     merge_b_safe=3.0,
     wall_from_lane=True,
     permanent_head=False,
+    longitudinal_view=None,
 ):
     """三车道 + MOBIL 换道 HDM 仿真内核。
 
@@ -1089,10 +1090,15 @@ def run(
             acc_fixed = tuple(v for v in fixed_vehicles if int(v) != 0)
         else:
             acc_fixed = fixed_vehicles
+        # Optional experimental view for longitudinal following only.
+        # Mobility decisions, controller, contact and measured risk still read the original index.
+        follow_index = lane_index if longitudinal_view is None else longitudinal_view(
+            k, lane_index, y, lc_active, lc_from, lc_to, lane_width, veh_width
+        )
         new_acc = car_accels_multilane(
             k, hist_x, hist_v, hist_a, N, n_a, Tp, dt,
             noise, ws, wv, rng, e, sq, bmax_arr,
-            lane_index=lane_index,
+            lane_index=follow_index,
             lc_active=lc_active if enable_lane_change else None,
             lc_from=lc_from if enable_lane_change else None,
             lc_to=lc_to if enable_lane_change else None,
