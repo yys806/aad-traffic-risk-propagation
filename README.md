@@ -8,4 +8,6 @@
 
 从项目根执行 python -B code/scripts/hdm/step0_assertions_187.py 做静态回归。具备本地迁入结果时执行 python -B code/scripts/analysis/paired_statistics.py --selftest 复核配对统计。
 
+本地轨迹如已去重归档，先查看 `code/outputs/storage_archive/` 中对应批次的恢复清单，再按需恢复原路径。恢复流程不需要重跑仿真。
+
 [当前进度](records/进度.md) · [阶段计划](records/Plan.md) · [历史索引](records/history/README.md)
